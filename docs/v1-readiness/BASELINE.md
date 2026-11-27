@@ -8,7 +8,6 @@ calibration, predictive accuracy, or complete cross-system coverage.
 
 - Tested commit: `b4137c544c77e0e0402aafaea856c41c7f1f2be6`.
 - Product version: `0.6.0`.
-- Hardening branch: `codex/v1-content-hardening`.
 - Operating system: Windows, build `10.0.26200.0`.
 - Rust: `1.96.0 (ac68faa20 2026-05-25)`.
 - Node.js: `24.16.0`.
