@@ -9,7 +9,7 @@ const {buildRiverGeometry}=await import("../src/riverGeometry.js");
 const {sampleStratumColor,volumeDisplayConfig}=await import("../src/terrainVolume.js");
 const {createHabitatAssemblies,sessileHabitatSites}=await import("../src/habitatAssemblies.js");
 // Pinned so adding an anatomy is a deliberate act rather than a silent change to this loop.
-assert.equal(ORGANISM_KINDS.length,28,'the anatomy library size is pinned so a new kind is noticed');
+assert.equal(ORGANISM_KINDS.length,39,'the anatomy library size is pinned so a new kind is noticed');
 for(const kind of ORGANISM_KINDS){
   const geometry=createOrganismGeometry(kind,"high"),repeat=createOrganismGeometry(kind,"high");
   assert.deepEqual(geometry.getAttribute("position").array,repeat.getAttribute("position").array);
@@ -25,6 +25,20 @@ for(const kind of ORGANISM_KINDS){
   assert.equal(geometry.getAttribute("color").count,geometry.getAttribute("position").count);
   geometry.dispose();repeat.dispose();
 }
+const {BOTANICAL_KINDS,standBotanicalKind}=await import("../src/botanicalModels.js");
+const stands=[["broadleaf",0],["broadleaf",1],["conifer",0],["shrub",0],["reed",0],["grass",0]];
+assert.deepEqual(stands.map(args=>standBotanicalKind(...args)),BOTANICAL_KINDS);
+for(const kind of BOTANICAL_KINDS){
+  const far=createOrganismGeometry(kind,"distant"),near=createOrganismGeometry(kind,"high");
+  assert.ok(near.index.count>far.index.count,`${kind} must gain geometry close up`);
+  assert.ok(Math.abs(far.boundingBox.min.y+.5)<1e-6,`${kind} must root at ground level`);
+  const leaf=near.getAttribute("botanicalLeaf").array;
+  assert.ok(leaf.includes(0)&&leaf.includes(1),`${kind} must separate stems and blades`);
+  far.dispose();near.dispose();
+}
+const pike=createOrganismGeometry("fish-pike","high"),mackerel=createOrganismGeometry("fish-mackerel","high");
+assert.ok(mackerel.userData.anatomy.parts>pike.userData.anatomy.parts,"mackerel finlets require additional geometry");
+pike.dispose();mackerel.dispose();
 const plan={center:[0,-0.12,0],halfSize:[0.32,0.045,0.224]};
 assert.ok(caveContains(plan,new THREE.Vector3(0,-0.12,0)));
 assert.ok(!caveContains(plan,new THREE.Vector3(0,0,0)));
@@ -79,4 +93,4 @@ const assembly=createHabitatAssemblies(habitatModel,{},null,{x:-0.5,z:-0.5});
 assert.equal(assembly.userData.habitat.count,1,'load only geographically nearby compatible habitat');
 assert.equal(assembly.children[0].name,'coral');
 disposeCaveDisplay(assembly);
-console.log("28 organism meshes, continuous strata, closed cave field and river data isolation passed");
+console.log("Organism meshes, botanical LOD, continuous strata, closed cave field and river data isolation passed");

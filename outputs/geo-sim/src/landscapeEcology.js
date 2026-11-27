@@ -84,12 +84,12 @@ export const WILDLIFE_SPECIES = Object.freeze([
     vegetation: [0.74, 0.42], wetness: [0.48, 0.44], roughness: [0.42, 0.5], temperature: [7, 18],
     humanTolerance: 0.07, aquaticAffinity: 0.12, movementKmPerDay: 8.5
   }),
-  species("red_fox", "赤狐", "canid", 0xb36d42, 0.55, {
+  species("red_fox", "赤狐", "red-fox", 0xffffff, 0.55, {
     guild: "mesopredator", density: 0.24, growth: 0.26, elevation: [850, 3300], slope: [0.34, 0.62],
     vegetation: [0.46, 0.62], wetness: [0.3, 0.54], roughness: [0.34, 0.62], temperature: [10, 23],
     humanTolerance: 0.48, aquaticAffinity: 0.04, movementKmPerDay: 6.4, preyIds: ["mountain_hare"]
   }),
-  species("river_otter", "水獭", "semi-aquatic", 0x574f47, 0.62, {
+  species("river_otter", "水獭", "river-otter", 0xffffff, 0.62, {
     guild: "riparian-predator", density: 0.12, growth: 0.15, elevation: [420, 2300], slope: [0.16, 0.42],
     vegetation: [0.5, 0.58], wetness: [0.84, 0.3], roughness: [0.2, 0.5], temperature: [12, 22],
     humanTolerance: 0.12, aquaticAffinity: 0.92, flowAffinity: 0.88, movementKmPerDay: 7.2
@@ -98,6 +98,11 @@ export const WILDLIFE_SPECIES = Object.freeze([
     guild: "wetland-bird", density: 0.16, growth: 0.14, elevation: [280, 1800], slope: [0.08, 0.32],
     vegetation: [0.48, 0.56], wetness: [0.82, 0.34], roughness: [0.12, 0.42], temperature: [13, 20],
     humanTolerance: 0.1, aquaticAffinity: 0.72, flowAffinity: 0.56, movementKmPerDay: 18
+  }),
+  species("european_badger", "欧洲獾", "european-badger", 0xffffff, 0.58, {
+    guild: "omnivore", density: 0.31, growth: 0.18, elevation: [340, 1500], slope: [0.19, 0.45],
+    vegetation: [0.59, 0.48], wetness: [0.38, 0.48], roughness: [0.25, 0.43], temperature: [11, 15],
+    humanTolerance: 0.25, aquaticAffinity: 0.02, movementKmPerDay: 3.2, adultBodyMassKg: 10
   }),
   species("golden_eagle", "金雕", "raptor", 0x8f7142, 0.78, {
     guild: "aerial-predator", density: 0.026, growth: 0.08, elevation: [2450, 3500], slope: [0.72, 0.34],

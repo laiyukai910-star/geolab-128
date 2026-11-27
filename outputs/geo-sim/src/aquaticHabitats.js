@@ -150,6 +150,36 @@ const profileSeeds = [
     growth: 0.25
   },
   {
+    id: "northern_pike",
+    labelZh: "\u72D7\u9C7C\u578B",
+    geometryClass: "fish-pike",
+    colorHex: 16777215,
+    bodyScale: 0.67,
+    adultBodyMassKg: 3.5,
+    aquaticEnvironment: "freshwater",
+    guild: "aquatic-predator",
+    temperature: [16, 13],
+    depthRangeM: [0.4, 22],
+    salinityRange: [0, 1],
+    density: 24,
+    growth: 0.19
+  },
+  {
+    id: "shelf_mackerel",
+    labelZh: "\u9CAD\u9C7C\u578B",
+    geometryClass: "fish-mackerel",
+    colorHex: 16777215,
+    bodyScale: 0.43,
+    adultBodyMassKg: 0.7,
+    aquaticEnvironment: "marine",
+    guild: "aquatic-predator",
+    temperature: [15, 11],
+    depthRangeM: [4, 180],
+    salinityRange: [28, 38],
+    density: 90,
+    growth: 0.26
+  },
+  {
     id: "reef_fish",
     labelZh: "\u73CA\u745A\u7901\u9C7C\u578B",
     geometryClass: "fish-reef",

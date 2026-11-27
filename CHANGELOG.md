@@ -4,6 +4,9 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- Added oak, birch, redcedar, heath, cattail and bunchgrass morphotypes to close-range vegetation and the specimen viewer. Curved stems and folded leaves use separate surface roughness and distance-dependent geometry.
+- Rebuilt five fish body and fin profiles, including new freshwater pike and marine mackerel. Added a European badger and dedicated red fox and river otter anatomy. Aquatic placement continues to check water type, depth, salinity and temperature.
+
 - Reuse the open desktop window on repeat launch. The desktop runtime uses a stable loopback address across native computation service restarts. The Windows browser launcher waits for GeoLab to respond, reuses a running service for the same installation, and checks alternate ports when the preferred port is busy.
 
 - Rebuilt terrain sidewalls with continuous, antialiased stratigraphic contacts and shared corner profiles. Underground exaggeration no longer stretches rock texture into vertical stripes. Wall geometry is independent of layer count; profile textures are released on rebuild, and terrain without subsurface data now closes without invalid vertices.

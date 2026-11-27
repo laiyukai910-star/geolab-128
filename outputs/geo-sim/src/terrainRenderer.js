@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createFoliageGeometry } from "./foliageGeometry.js";
+import { createBotanicalGeometry, createBotanicalMaterial, standBotanicalKind } from "./botanicalModels.js";
 import { FoliageInstances } from "./foliageInstances.js";
 import { planLocalVegetationStands } from "./localVegetationStands.js";
 import { applyConstructionFinish } from "./constructionMaterial.js";
@@ -1963,13 +1964,6 @@ export class TerrainRenderer {
     const buckets = new Map();
     const verticalScale = Number(this.params.verticalScale) || 1;
     const seaLevel = Number(this.params.seaLevel) || 0;
-    const standColors = {
-      broadleaf: [0xa5c28d, 0xb5c79a, 0x94bca0],
-      conifer: [0x90b9a1, 0xa4be9e, 0x85a894],
-      shrub: [0xa5c089, 0xb7c78d, 0x92b69a],
-      reed: [0xc1ce93, 0xb2c891, 0xc9c49d],
-      grass: [0xb9c984, 0xc4c58b, 0xa8bd83]
-    };
     for (const stand of stands) {
       const groundM = sampleTerrainHeight(this.model, stand.x, stand.z);
       if (groundM == null || groundM <= seaLevel) continue;
@@ -1978,35 +1972,30 @@ export class TerrainRenderer {
         ? Math.max(0.004, Math.min(0.055, stand.canopyM * verticalScale * stand.scale / 1000))
         : stand.kind === "grass" ? 0.0015 * stand.scale
           : stand.kind === "reed" ? 0.0023 * stand.scale : 0.0035 * stand.scale;
-      const width = tree ? height * (stand.kind === "conifer" ? 0.38 : 0.55)
-        : height * (stand.kind === "reed" ? 0.28 : 1.3);
-      const bucketKey = `${stand.kind}:${stand.variant}`;
+      const width = tree ? height * (stand.kind === "conifer" ? 0.74 : 0.94)
+        : height * (stand.kind === "reed" ? 0.65 : 1.15);
+      const kind = standBotanicalKind(stand.kind, stand.variant);
+      const bucketKey = `${kind}:${stand.variant}`;
       if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
       buckets.get(bucketKey).push({
         x: stand.x, y: groundM * verticalScale / 1000 + height * 0.5, z: stand.z,
         sx: width, sy: height, sz: width, ry: stand.rotation,
-        color: new THREE.Color(standColors[stand.kind][stand.variant])
-          .multiplyScalar(0.9 + stand.patch * 0.22).getHex()
+        color: new THREE.Color(0xffffff).multiplyScalar(0.8 + stand.patch * 0.20).getHex()
       });
     }
     const group = new THREE.Group();
     group.name = "局地植被群落";
     bindSharedGeometryCache(group, this.sharedGeometryCache);
-    const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide });
+    const material = createBotanicalMaterial();
     for (const [bucketKey, transforms] of buckets) {
       const [kind, variantText] = bucketKey.split(":");
       const variant = Number(variantText);
-      const tree = kind === "broadleaf" || kind === "conifer";
-      const geometry = sharedGeometry(group, `local-stand:${kind}:${variant}`, () => {
-        const asset = tree
-          ? createFoliageGeometry(kind === "conifer", "distant", variant, true)
-          : createAssetGeometry(kind === "shrub" ? "irregular-shrub" : "crossed-grass", "distant", variant);
-        ensureGeometryColors(asset);
-        return asset;
-      });
+      const tree = ["plant-oak", "plant-birch", "plant-cedar"].includes(kind);
+      const geometry = sharedGeometry(group, `local-stand:${kind}:${variant}`, () =>
+        createBotanicalGeometry(kind, "distant", variant));
       if (tree) {
         const detail = sharedGeometry(group, `local-stand-detail:${kind}:${variant}`, () =>
-          createFoliageGeometry(kind === "conifer", "high", variant, true));
+          createBotanicalGeometry(kind, "high", variant));
         const lod = new FoliageInstances(detail, geometry, material, transforms, 0xffffff, 28, 12);
         lod.name = `局地${kind} ${variant + 1}`;
         for (const mesh of [lod.near, lod.far]) mesh.userData.assetKind = `local-${kind}`;
