@@ -1,14 +1,15 @@
 const { app, BrowserWindow, dialog, powerSaveBlocker } = require("electron");
 const { spawn } = require("node:child_process");
-const { createServer } = require("node:http");
-const { createReadStream, existsSync, statSync, writeFileSync } = require("node:fs");
+const { request: httpRequest } = require("node:http");
+const { existsSync, writeFileSync } = require("node:fs");
+const { pipeline } = require("node:stream");
+const { startLocalServer, PREFERRED_LOCAL_PORT } = require("./local-server.cjs");
 const os = require("node:os");
 const path = require("node:path");
 
 const smokeTestArgument = process.argv.find((argument) => argument.startsWith("--smoke-test="));
 const smokeTestPath = smokeTestArgument ? path.resolve(smokeTestArgument.slice("--smoke-test=".length)) : null;
 const disableNativeBackend = process.argv.includes("--disable-native-backend");
-const PREFERRED_LOCAL_PORT = 48128;
 const LOCAL_CACHE_MODE = "etag-revalidate";
 
 const rasterThreadCount = Math.max(4, Math.min(8, os.cpus().length - 2));
@@ -29,26 +30,15 @@ const PERFORMANCE_SWITCHES = [
 ];
 for (const [name, value] of PERFORMANCE_SWITCHES) app.commandLine.appendSwitch(name, value);
 
-const MIME_TYPES = {
-  ".html": "text/html; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  ".mjs": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".json": "application/json; charset=utf-8",
-  ".wasm": "application/wasm",
-  ".png": "image/png",
-  ".jpg": "image/jpeg",
-  ".jpeg": "image/jpeg",
-  ".tif": "image/tiff",
-  ".tiff": "image/tiff",
-  ".csv": "text/csv; charset=utf-8"
-};
-
 let localServer = null;
 let priorityTimer = null;
 let powerSaveBlockerId = null;
 let latestPriorityReport = null;
 let computeBackend = null;
+let backendStart = null;
+let startingBackendProcess = null;
+let quitting = false;
+let mainWindow = null;
 
 function applyProcessPriority(pid, type, requestedPriority) {
   try {
@@ -141,18 +131,14 @@ function computeBackendExecutable() {
   return candidates.find((candidate) => existsSync(candidate)) || null;
 }
 
-function startComputeBackend() {
-  if (disableNativeBackend) {
-    return Promise.resolve({ status: "disabled", process: null, url: null, executable: null });
-  }
-  const executable = computeBackendExecutable();
-  if (!executable) return Promise.resolve({ status: "unavailable", process: null, url: null, executable: null });
+function startComputeBackend(executable) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, ["--port", "0"], {
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
       env: { ...process.env, RUST_LOG: process.env.RUST_LOG || "geolab_server=warn,tower_http=warn" }
     });
+    startingBackendProcess = child;
     let stdout = "";
     let stderr = "";
     let settled = false;
@@ -161,6 +147,7 @@ function startComputeBackend() {
       if (settled) return;
       settled = true;
       clearTimeout(timeout);
+      startingBackendProcess = null;
       if (error) {
         child.kill();
         reject(error);
@@ -189,71 +176,76 @@ function startComputeBackend() {
     });
     child.once("error", (error) => finish(error));
     child.once("exit", (code) => {
+      if (computeBackend?.process === child) computeBackend = null;
       if (!settled) finish(new Error(`Rust computation service exited before readiness (${code}): ${stderr}`));
     });
   });
 }
 
-function startLocalServer(root) {
-  const resolvedRoot = path.resolve(root);
-  return new Promise((resolve, reject) => {
-    const server = createServer((request, response) => {
-      try {
-        const url = new URL(request.url || "/", "http://127.0.0.1");
-        const pathname = url.pathname === "/" ? "/index.html" : decodeURIComponent(url.pathname);
-        const filePath = path.resolve(resolvedRoot, `.${pathname}`);
-        if (filePath !== resolvedRoot && !filePath.startsWith(`${resolvedRoot}${path.sep}`)) {
-          response.writeHead(403).end("forbidden");
-          return;
-        }
-        const stat = statSync(filePath);
-        if (!stat.isFile()) throw new Error("not a file");
-        const etag = `"${stat.size.toString(16)}-${Math.round(stat.mtimeMs).toString(16)}"`;
-        const headers = {
-          "Content-Type": MIME_TYPES[path.extname(filePath).toLowerCase()] || "application/octet-stream",
-          "Cache-Control": "public, max-age=0, must-revalidate",
-          "ETag": etag,
-          "Cross-Origin-Resource-Policy": "same-origin"
-        };
-        if (request.headers["if-none-match"] === etag) {
-          response.writeHead(304, headers).end();
-          return;
-        }
-        response.writeHead(200, headers);
-        createReadStream(filePath).pipe(response);
-      } catch {
-        response.writeHead(404).end("not found");
+async function ensureComputeBackend(executable) {
+  if (quitting) throw new Error("GeoLab is closing");
+  if (computeBackend?.process.exitCode === null && !computeBackend.process.killed) return computeBackend;
+  if (!backendStart) {
+    backendStart = startComputeBackend(executable).then((backend) => {
+      if (quitting) {
+        backend.process.kill();
+        throw new Error("GeoLab is closing");
       }
-    });
-    const listen = (port, allowFallback) => {
-      const onError = (error) => {
-        if (allowFallback && error?.code === "EADDRINUSE") {
-          listen(0, false);
-          return;
-        }
-        reject(error);
-      };
-      server.once("error", onError);
-      server.listen(port, "127.0.0.1", () => {
-        server.off("error", onError);
-        const address = server.address();
-        resolve({ server, url: `http://127.0.0.1:${address.port}/`, port: address.port });
+      computeBackend = backend;
+      return backend;
+    }).finally(() => { backendStart = null; });
+  }
+  return backendStart;
+}
+
+function forwardComputeRequest(executable, request, response, url, origin) {
+  const method = { "/health": "GET", "/v1/capabilities": "GET", "/v1/simulate": "POST" }[url.pathname];
+  if (!method) return false;
+  if (request.method !== method || (request.headers.origin && request.headers.origin !== origin) ||
+      (method === "POST" && !/^application\/json(?:\s*;|$)/i.test(request.headers["content-type"] || ""))) {
+    response.writeHead(403).end();
+    return true;
+  }
+  const unavailable = () => {
+    if (response.destroyed) return;
+    if (response.headersSent) response.destroy();
+    else response.writeHead(503, { "Content-Type": "application/json" })
+      .end(JSON.stringify({ message: "GeoLab computation service is unavailable. Retry shortly." }));
+  };
+  ensureComputeBackend(executable).then((backend) => {
+    if (response.destroyed) return;
+    const upstream = httpRequest(new URL(url.pathname, backend.url), {
+      method,
+      headers: method === "POST" ? { "Content-Type": "application/json" } : {}
+    }, (result) => {
+      response.writeHead(result.statusCode || 502, {
+        "Content-Type": result.headers["content-type"] || "application/json",
+        "Cache-Control": "no-store"
       });
-    };
-    listen(PREFERRED_LOCAL_PORT, true);
-  });
+      pipeline(result, response, () => {});
+    });
+    upstream.on("error", (error) => {
+      if (error.code === "ECONNREFUSED" && computeBackend === backend) {
+        computeBackend = null;
+        backend.process.kill();
+      }
+      unavailable();
+    });
+    response.once("close", () => {
+      if (!response.writableFinished) upstream.destroy();
+    });
+    request.pipe(upstream);
+  }).catch(unavailable);
+  return true;
 }
 
 async function createWindow() {
   const root = applicationRoot();
-  const backendStart = startComputeBackend().catch((error) => ({
-    status: "failed",
-    process: null,
-    url: null,
-    error: error?.message || String(error)
-  }));
-  const [backend, local] = await Promise.all([backendStart, startLocalServer(root)]);
-  computeBackend = backend;
+  const executable = disableNativeBackend ? null : computeBackendExecutable();
+  const local = await startLocalServer(root, {
+    handleApi: executable ? (...args) => forwardComputeRequest(executable, ...args) : undefined
+  });
+  if (executable) ensureComputeBackend(executable).catch(() => {});
   localServer = local.server;
   const window = new BrowserWindow({
     title: "GeoLab 128 本地地理演算",
@@ -272,6 +264,7 @@ async function createWindow() {
       backgroundThrottling: false
     }
   });
+  mainWindow = window;
   latestPriorityReport = boostElectronProcessPriorities(window);
   if (!smokeTestPath) window.once("ready-to-show", () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
@@ -286,7 +279,7 @@ async function createWindow() {
     });
   }
   const applicationUrl = new URL(local.url);
-  if (computeBackend?.url) applicationUrl.searchParams.set("backend", computeBackend.url);
+  if (executable) applicationUrl.searchParams.set("backend", applicationUrl.origin);
   await window.loadURL(applicationUrl.toString());
   startPriorityManagement(window);
   if (smokeTestPath) await runSmokeTest(window, local.url, externalRequests);
@@ -564,7 +557,16 @@ async function captureCanvasVisualReport(window) {
   }
 }
 
-app.whenReady().then(() => {
+const ownsInstance = Boolean(smokeTestPath) || app.requestSingleInstanceLock();
+if (!ownsInstance) app.quit();
+app.on("second-instance", () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+});
+
+if (ownsInstance) app.whenReady().then(() => {
   powerSaveBlockerId = powerSaveBlocker.start("prevent-app-suspension");
   latestPriorityReport = boostElectronProcessPriorities(null);
   return createWindow();
@@ -579,12 +581,14 @@ app.whenReady().then(() => {
 
 app.on("window-all-closed", () => app.quit());
 app.on("before-quit", () => {
+  quitting = true;
   clearInterval(priorityTimer);
   priorityTimer = null;
   if (powerSaveBlockerId !== null && powerSaveBlocker.isStarted(powerSaveBlockerId)) powerSaveBlocker.stop(powerSaveBlockerId);
   powerSaveBlockerId = null;
   localServer?.close();
   localServer = null;
-  if (computeBackend?.process && !computeBackend.process.killed) computeBackend.process.kill();
+  const backendProcess = computeBackend?.process || startingBackendProcess;
+  if (backendProcess && !backendProcess.killed) backendProcess.kill();
   computeBackend = null;
 });

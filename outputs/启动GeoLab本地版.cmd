@@ -2,22 +2,33 @@
 setlocal
 chcp 65001 >nul
 set "ROOT=%~dp0"
-set "PORTABLE=%ROOT%GeoLab-128-Portable\GeoLab-128-Local-GPU-1.0.0.exe"
+set "DESKTOP=%ROOT%geo-sim-desktop"
+set "ELECTRON=%DESKTOP%\node_modules\electron\dist\electron.exe"
+set "ELECTRON_RUN_AS_NODE="
+if exist "%ELECTRON%" (
+  start "" "%ELECTRON%" "%DESKTOP%"
+  exit /b 0
+)
 set "APP=%ROOT%GeoLab-128-Local\GeoLab 128-win32-x64\GeoLab 128.exe"
-if exist "%PORTABLE%" (
-  start "" "%PORTABLE%"
+for /f "delims=" %%F in ('dir /b /a:-d /o:-d "%ROOT%GeoLab-128-Portable\GeoLab-128-Local-*.exe" 2^>nul ^| findstr /v /i /l /c:"-GPU-"') do (
+  start "" "%ROOT%GeoLab-128-Portable\%%F"
+  exit /b 0
+)
+where node >nul 2>nul
+if not errorlevel 1 (
+  node "%DESKTOP%\launch-browser.cjs"
+  if not errorlevel 1 exit /b 0
+  pause
+  exit /b 1
+)
+for /f "delims=" %%F in ('dir /b /a:-d /o:-d "%ROOT%GeoLab-128-Portable\GeoLab-128-Local-*.exe" 2^>nul') do (
+  start "" "%ROOT%GeoLab-128-Portable\%%F"
   exit /b 0
 )
 if exist "%APP%" (
   start "" "%APP%"
   exit /b 0
 )
-echo 未找到桌面程序，正在使用本地开发运行时启动。
-where node >nul 2>nul || (
-  echo 需要安装 Node.js，或先构建 GeoLab 128 桌面程序。
-  pause
-  exit /b 1
-)
-start "GeoLab 128 本地服务" /min node "%ROOT%..\work\static-server.mjs" "%ROOT%geo-sim" 5179
-timeout /t 1 /nobreak >nul
-start "" msedge.exe --app=http://127.0.0.1:5179/ --enable-gpu-rasterization --ignore-gpu-blocklist
+echo 需要安装 Node.js，或先构建 GeoLab 128 桌面程序。
+pause
+exit /b 1

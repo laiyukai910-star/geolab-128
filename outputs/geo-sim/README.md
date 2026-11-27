@@ -14,7 +14,10 @@ npm ci
 npm start
 ```
 
-`npm start` type-checks and builds the browser bridge, compiles native and WASM Rust kernels, refreshes local dependencies, and launches Electron. The application, Three.js runtime, GeoTIFF reader, and computation paths are local. Network access is only used by source-planning or source-checking workflows that the user explicitly starts.
+`npm start` launches Electron using the bundled browser runtime. Run `npm run runtime:build`
+after changing the TypeScript bridge or Rust kernels. Electron uses the native service when its
+binary is available and the bundled WebAssembly kernel otherwise. Opening GeoLab again brings
+the existing window forward. The desktop address stays the same when the native service restarts.
 
 For browser-only development:
 
@@ -24,6 +27,9 @@ python -m http.server 5179 --bind 127.0.0.1
 ```
 
 Open <http://127.0.0.1:5179/>. The bundled Rust WASM Worker is used automatically. To override it with a manually started native Rust service, append `?backend=http://127.0.0.1:48129`.
+
+On Windows, `node outputs/geo-sim-desktop/launch-browser.cjs` from the repository root
+starts or reuses the browser service and opens its URL after the service is ready.
 
 ## Application Structure
 

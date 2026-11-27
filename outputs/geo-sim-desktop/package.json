@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p ../geo-sim/tsconfig.json",
     "test:asset-pipeline": "npm run browser:build && node ../geo-sim/tests/assetPipeline.test.mjs",
     "runtime:build": "node build-local.mjs --prepare-runtime",
-    "start": "npm run runtime:build && electron .",
+    "start": "electron .",
     "package:win": "node build-local.mjs",
     "package:portable": "node build-local.mjs --prepare-runtime && electron-builder --win portable"
   },
@@ -35,6 +35,7 @@
     },
     "files": [
       "main.cjs",
+      "local-server.cjs",
       "package.json"
     ],
     "extraResources": [

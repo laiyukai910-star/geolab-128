@@ -138,7 +138,9 @@ npm ci
 npm start
 ```
 
-The desktop runtime starts the loopback-only Rust service and the Electron workspace.
+The desktop launcher opens the existing window on repeated starts. It uses the native Rust
+service when built, or the bundled WebAssembly kernel. Run `npm run runtime:build` to rebuild
+the local runtime after changing the bridge or kernels.
 
 ### Browser
 

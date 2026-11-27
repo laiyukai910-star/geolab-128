@@ -3254,7 +3254,8 @@ async function refreshRustBackendConnection() {
 
 function scheduleRustBackendAudit() {
   clearTimeout(rustBackendAuditTimer);
-  if (!model || rustBackendState.status !== "ready") return;
+  const reconnect = rustBackendEndpoint && ["failed", "unavailable"].includes(rustBackendState.status);
+  if (!model || (!reconnect && rustBackendState.status !== "ready")) return;
   rustBackendAuditTimer = setTimeout(() => runRustBackendAudit({ manual: false }), 450);
 }
 

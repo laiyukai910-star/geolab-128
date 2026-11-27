@@ -4,6 +4,8 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- Reuse the open desktop window on repeat launch. The desktop runtime uses a stable loopback address across native computation service restarts. The Windows browser launcher waits for GeoLab to respond, reuses a running service for the same installation, and checks alternate ports when the preferred port is busy.
+
 - Rebuilt terrain sidewalls with continuous, antialiased stratigraphic contacts and shared corner profiles. Underground exaggeration no longer stretches rock texture into vertical stripes. Wall geometry is independent of layer count; profile textures are released on rebuild, and terrain without subsurface data now closes without invalid vertices.
 - Reworked the common procedural heightfield in kilometre coordinates instead of stretching one normalized pattern across every map size. Local inland areas no longer inherit a forced coastline; terrain noise is filtered against grid spacing, and sub-metre tie-breaking is stable at the same physical coordinates across extents. Generic soil and plant display tones now respond to modelled rainfall and temperature. The status bar labels its computational grid as a grid rather than implying an imported DEM. Imported DEM values still override generated height at full data weight.
 - Added dedicated generated terrain for Yosemite Valley, Guilin's riverine tower karst and Mount Fuji. Each has its own elevation profile, surface palette, climate defaults and camera framing. Routed Guilin channels are more visible; scenic tests now check valley width, inland drainage, summit height, crater form and channel-based coloring. These are landform references, not surveyed site reconstructions.
