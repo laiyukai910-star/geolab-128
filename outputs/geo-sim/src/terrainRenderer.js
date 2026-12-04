@@ -1,7 +1,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createFoliageGeometry } from "./foliageGeometry.js";
-import { createBotanicalGeometry, createBotanicalMaterial, standBotanicalKind } from "./botanicalModels.js";
+import { createBotanicalGeometry, createBotanicalMaterial, standBotanicalKind, speciesBotanicalKind } from "./botanicalModels.js";
+import { SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { FoliageInstances } from "./foliageInstances.js";
 import { planLocalVegetationStands } from "./localVegetationStands.js";
 import { applyConstructionFinish } from "./constructionMaterial.js";
@@ -37,7 +38,7 @@ import {
   ensureGeometryColors,
   proceduralAssetDiagnostics,
   semanticAssetKind,
-  wildlifeProceduralKind
+  wildlifeProceduralKind, wildlifeOrganismVariant
 } from "./proceduralAssets.js";
 import {
   assetPipelineDiagnostics,
@@ -1958,7 +1959,8 @@ export class TerrainRenderer {
 
     const stands = planLocalVegetationStands(this.model, x, z, {
       seed: this.params.seed,
-      seaLevel: this.params.seaLevel
+      seaLevel: this.params.seaLevel,
+      continentTemplate: this.params.continentTemplate
     });
     if (!stands.length) return;
     const buckets = new Map();
@@ -1968,16 +1970,20 @@ export class TerrainRenderer {
       const groundM = sampleTerrainHeight(this.model, stand.x, stand.z);
       if (groundM == null || groundM <= seaLevel) continue;
       const tree = stand.kind === "broadleaf" || stand.kind === "conifer";
-      const height = tree
+      const fallbackHeight = tree
         ? Math.max(0.004, Math.min(0.055, stand.canopyM * verticalScale * stand.scale / 1000))
         : stand.kind === "grass" ? 0.0015 * stand.scale
           : stand.kind === "reed" ? 0.0023 * stand.scale : 0.0035 * stand.scale;
-      const width = tree ? height * (stand.kind === "conifer" ? 0.74 : 0.94)
-        : height * (stand.kind === "reed" ? 0.65 : 1.15);
-      const kind = standBotanicalKind(stand.kind, stand.variant);
-      const bucketKey = `${kind}:${stand.variant}`;
-      if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
-      buckets.get(bucketKey).push({
+      const profile = SPECIMEN_BY_ID.get(stand.speciesId);
+      const plantHeightM = profile ? profile.heightM * Math.min(1.20, stand.scale) : 0;
+      const height = profile ? plantHeightM * verticalScale / 1000 : fallbackHeight;
+      const width = profile ? plantHeightM * profile.crownRatio / 1000
+        : height * (tree ? (stand.kind === "conifer" ? .74 : .94) : (stand.kind === "reed" ? .65 : 1.15));
+      const kind = profile ? speciesBotanicalKind(profile) : standBotanicalKind(stand.kind, stand.variant);
+      const variant = profile ? 0 : stand.variant;
+      const bucketKey = profile?.id ?? `${kind}:${variant}`;
+      if (!buckets.has(bucketKey)) buckets.set(bucketKey, { kind, variant, profile, transforms: [] });
+      buckets.get(bucketKey).transforms.push({
         x: stand.x, y: groundM * verticalScale / 1000 + height * 0.5, z: stand.z,
         sx: width, sy: height, sz: width, ry: stand.rotation,
         color: new THREE.Color(0xffffff).multiplyScalar(0.8 + stand.patch * 0.20).getHex()
@@ -1987,24 +1993,23 @@ export class TerrainRenderer {
     group.name = "局地植被群落";
     bindSharedGeometryCache(group, this.sharedGeometryCache);
     const material = createBotanicalMaterial();
-    for (const [bucketKey, transforms] of buckets) {
-      const [kind, variantText] = bucketKey.split(":");
-      const variant = Number(variantText);
-      const tree = ["plant-oak", "plant-birch", "plant-cedar"].includes(kind);
-      const geometry = sharedGeometry(group, `local-stand:${kind}:${variant}`, () =>
-        createBotanicalGeometry(kind, "distant", variant));
+    const detailedPerBucket = Math.max(1, Math.min(28, Math.floor(90 / buckets.size)));
+    for (const [bucketKey, { kind, variant, profile, transforms }] of buckets) {
+      const tree = profile?.woody ?? ["plant-oak", "plant-birch", "plant-cedar"].includes(kind);
+      const geometry = sharedGeometry(group, `local-stand:${bucketKey}`, () =>
+        createBotanicalGeometry(kind, "distant", variant, profile));
       if (tree) {
-        const detail = sharedGeometry(group, `local-stand-detail:${kind}:${variant}`, () =>
-          createBotanicalGeometry(kind, "high", variant));
-        const lod = new FoliageInstances(detail, geometry, material, transforms, 0xffffff, 28, 12);
-        lod.name = `局地${kind} ${variant + 1}`;
-        for (const mesh of [lod.near, lod.far]) mesh.userData.assetKind = `local-${kind}`;
+        const detail = sharedGeometry(group, `local-stand-detail:${bucketKey}`, () =>
+          createBotanicalGeometry(kind, "high", variant, profile));
+        const lod = new FoliageInstances(detail, geometry, material, transforms, 0xffffff, detailedPerBucket, 12);
+        lod.name = profile?.scientificName ?? `局地${kind} ${variant + 1}`;
+        for (const mesh of [lod.near, lod.far]) mesh.userData.assetKind = `local-${bucketKey}`;
         group.add(lod);
         continue;
       }
       const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
-      mesh.name = `局地${kind} ${variant + 1}`;
-      mesh.userData.assetKind = `local-${kind}`;
+      mesh.name = profile?.scientificName ?? `局地${kind} ${variant + 1}`;
+      mesh.userData.assetKind = `local-${bucketKey}`;
       writeInstanceTransforms(mesh, transforms);
       group.add(mesh);
     }
@@ -2014,7 +2019,8 @@ export class TerrainRenderer {
     this.sceneDiagnosticsDirty = true;
     if (typeof globalThis !== "undefined") globalThis.__geoLabLocalVegetationStats = {
       centerXKm: x, centerZKm: z, sourceCount: stands.length,
-      instanceCount: Array.from(buckets.values()).reduce((sum, entries) => sum + entries.length, 0)
+      instanceCount: Array.from(buckets.values()).reduce((sum, row) => sum + row.transforms.length, 0),
+      speciesIds: Array.from(buckets.values()).flatMap(row => row.profile ? [row.profile.id] : [])
     };
   }
 
@@ -7167,13 +7173,17 @@ function wildlifeAgentRenderState(model, params, agent, species, visualScale) {
     bodySize,
     flying,
     motionRate: 0.45 + Math.min(2.1, Math.max(0, Number(agent.speedKmPerDay) || 0) / 12),
-    travelRadius: Math.max(0.008, Math.min(0.16, cell * (flying ? 0.12 : 0.055))),
+    travelRadius: species.scientificName ? 0 : Math.max(0.008, Math.min(0.16, cell * (flying ? 0.12 : 0.055))),
     habitatSuitability: clamp01(agent.habitatSuitability)
   };
 }
 
 function wildlifePartPlan(species) {
-  if(ORGANISM_KINDS.includes(species.geometryClass))return [{id:"organism",offset:[0,0,0],scale:[1,1,1],colorHex:0xffffff}];
+  if(ORGANISM_KINDS.includes(species.geometryClass))return [{
+    id:"organism", offset:[0,0,0], scale:species.shape ?? [1,1,1],
+    variant: wildlifeOrganismVariant(species),
+    colorHex:species.scientificName ? species.colorHex : 0xffffff
+  }];
   const p = (id, labelZh, geometry, offset, scale, options = {}) => ({ id, labelZh, geometry, offset, scale, ...options });
   const body = species.geometryClass;
   if (body === "ungulate") {
@@ -7401,18 +7411,19 @@ function wildlifePartPlan(species) {
 function addWildlifeInstancedBatch(group, batch, renderDetailQuality = "ultra") {
   if (!batch?.entries?.length) return [];
   const variantCount = proceduralAssetVariantCount(batch.kind, renderDetailQuality);
-  const partitions = Array.from({ length: variantCount }, () => []);
+  const partitions = new Map();
   for (const entry of batch.entries) {
     const state = entry.state || {};
     const part = entry.part || {};
-    const variant = proceduralAssetVariantIndex(batch.kind, {
+    const variant = part.variant ?? proceduralAssetVariantIndex(batch.kind, {
       x: Number(state.baseX) + Number(part.offset?.[0] || 0),
       y: Number(state.baseY) + Number(part.offset?.[1] || 0),
       z: Number(state.baseZ) + Number(part.offset?.[2] || 0),
       sx: Number(state.bodySize),
       color: entry.colorHex
     }, variantCount);
-    partitions[variant].push(entry);
+    if (!partitions.has(variant)) partitions.set(variant, []);
+    partitions.get(variant).push(entry);
   }
   const material = batch.kind.startsWith("wildlife-organism-")?createOrganismMaterial(batch.kind.slice(18)):createProceduralAssetMaterial(batch.kind, 0x9a8d78, {
     roughness: 0.82,

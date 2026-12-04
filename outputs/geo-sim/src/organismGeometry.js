@@ -10,13 +10,16 @@ import { humanAnatomy, bipedAnatomy, pachydermAnatomy, smallFaunaAnatomy, semiAq
 export const ORGANISM_KINDS = Object.freeze([
   "fish-trout","fish-perch","fish-reef","ray","octopus","jelly","crab","mussel","bat","fern","fungus","coral","kelp",
   "ungulate","canid","feline","bear","boar","bird","raptor","penguin","elephant","giraffe","bovine","marsupial","small-mammal","human","semi-aquatic",
-  "fish-pike", "fish-mackerel", "red-fox", "river-otter", "european-badger", ...BOTANICAL_KINDS
+  "fish-pike", "fish-mackerel", "red-fox", "river-otter", "european-badger", ...BOTANICAL_KINDS,
+  "squirrel", "duck", "wader", "rhino", "tapir", "hedgehog", "platypus", "ratite", "armadillo", "camelid", "red-panda"
 ]);
 // The terrestrial classes that now resolve to a real animal anatomy instead of being assembled from
 // generic torso and leg parts. A class absent here still falls back to that part assembly.
 export const WILDLIFE_ANATOMY_KINDS = Object.freeze(new Set([
   "ungulate","canid","feline","bear","boar","bird","raptor","penguin",
-  "elephant","giraffe","bovine","marsupial","small-mammal","human","semi-aquatic"
+  "elephant","giraffe","bovine","marsupial","small-mammal","human","semi-aquatic",
+  "red-fox","river-otter","european-badger",
+  "squirrel","duck","wader","rhino","tapir","hedgehog","platypus","ratite","armadillo","camelid","red-panda"
 ]));
 const TAU=Math.PI*2;
 const vec=p=>new THREE.Vector3(...p);
@@ -226,6 +229,158 @@ function smallCarnivore(detail, kind) {
   return parts;
 }
 
+function platypusAnatomy(detail) {
+  // Longitudinal sections carry the same skin from the flattened tail to the bill.
+  const sections = [
+    [-.93,-.04,0,0], [-.90,-.04,.014,.079], [-.82,-.04,.022,.123], [-.69,-.026,.034,.125],
+    [-.53,-.005,.054,.081], [-.39,.008,.113,.128], [-.19,.011,.152,.168], [.077,.020,.140,.156],
+    [.243,.034,.106,.114], [.395,.064,.084,.092], [.508,.063,.077,.087], [.585,.039,.049,.080],
+    [.643,.025,.023,.104], [.751,.023,.018,.112], [.816,.024,.013,.079], [.846,.024,0,0]
+  ];
+  const profile = new THREE.CatmullRomCurve3(sections.map(([x,y,r])=>vec([x,y,r])),false,"catmullrom",.36);
+  const width = new THREE.CatmullRomCurve3(sections.map(([x,,,r])=>vec([x,r,0])),false,"catmullrom",.36);
+  const smooth = THREE.MathUtils.smoothstep;
+  const coat = new THREE.Color(0x584333), belly = new THREE.Color(0xbeab8a), bill = new THREE.Color(0x746f6d);
+  const parts = [skin(detail * 3, detail, (u, v) => {
+    const section = profile.getPoint(u), a = v * TAU;
+    const lateral = Math.sin(a) * Math.max(0,width.getPoint(u).y);
+    const crease = smooth(section.x,.60,.65) * (1 - smooth(section.x,.81,.846));
+    const height = Math.cos(a) * Math.max(0,section.z) * (1 - .16 * crease * Math.abs(Math.sin(a)) ** 12);
+    return [section.x,section.y + height,lateral];
+  }, (u, v, p) => {
+    const a = v * TAU, upper = Math.cos(a), face = smooth(p[0],.574,.651);
+    const lip = face * Math.exp(-((upper+.16)**2) / .024) * .42;
+    const snout = bill.clone().multiplyScalar(.79 + .17*upper - lip + .046*Math.cos(p[0]*89 + v*60));
+    return belly.clone().lerp(coat,smooth(upper,-.73,.37)).lerp(snout,face);
+  })];
+  for (const side of [-1,1]) {
+    parts.push(ellipsoid([.506,.114,side*.065],[.024,.019,.011],0x514234,detail));
+    parts.push(ellipsoid([.518,.118,side*.071],[.014,.013,.008],0x181619,detail));
+    parts.push(ellipsoid([.718,.040,side*.047],[.011,.003,.006],0x423c38,detail));
+    for (const front of [false,true]) {
+      const ankleX = front ? .15 : -.46, ankleY = front ? -.136 : -.092, ankleZ = front ? .171 : .118;
+      parts.push(taperedArm([[ankleX+.09,-.032,side*(ankleZ-.072)],
+        [ankleX-.034,ankleY+.036,side*ankleZ],[ankleX,ankleY,side*(ankleZ+.032)]],
+      front ? .061 : .047,0x5c4d41,detail));
+      const points = front ? 5 : 4, length = front ? .161 : .119;
+      const span = front ? .069 : .041;
+      parts.push(skin(detail,detail,(u,v)=>{
+        const a = v * TAU, t = Math.sin(u*Math.PI)**.54;
+        const digits = .012 * Math.cos(points * a) * smooth(u,.50,.95);
+        return [ankleX + (length + digits)*u,ankleY + Math.cos(a)*.014*t,
+          side*(ankleZ+.018+.06*u) + Math.sin(a)*span*t*(.65+.48*u)];
+      },(u,v)=>new THREE.Color(0x696360).multiplyScalar(.81+.19*Math.cos(v*TAU)+.11*Math.cos(v*points*TAU)*u)));
+    }
+  }
+  return parts;
+}
+
+function regionalMammal(kind, detail) {
+  const squirrel = kind === "squirrel", panda = kind === "red-panda";
+  const rodent = squirrel || panda;
+  const armor = kind === "armadillo", spiny = kind === "hedgehog";
+  const rhino = kind === "rhino", tapir = kind === "tapir", camelid = kind === "camelid";
+  const tall = rhino || tapir || camelid;
+  const coat = rhino ? 0x95918a : tapir ? 0x45443c : camelid ? 0xaa7044
+    : rodent ? 0xae7450 : armor || spiny ? 0x897c64 : 0x79604a;
+  const pale = tapir ? 0xc9c1ad : 0xd8c8aa;
+  const parts = [];
+  const shoulder = camelid ? .29 : rhino ? .34 : tapir ? .28 : .20;
+  const breadth = rhino ? .23 : tapir ? .19 : .14;
+  parts.push(skin(detail * 2, detail, (u, v) => {
+    const a = v * TAU, r = Math.sin(Math.PI * u) ** .68;
+    const plate = armor ? 1 + .055 * Math.cos(u * 19 * Math.PI) * r : 1;
+    return [-.56 + u * 1.06, .03 + Math.cos(a) * r * shoulder * plate,
+      Math.sin(a) * r * breadth * plate];
+  }, (u, v) => new THREE.Color(tapir && u > .18 && u < .64 ? pale : coat)
+    .multiplyScalar(.83 + .17 * Math.cos(v * TAU) + (armor ? .13 * Math.cos(u * 19 * Math.PI) : .06))));
+  const head = camelid ? [.56, .70, 0] : [.47, rhino ? .02 : .09, 0];
+  if (camelid) parts.push(taperedArm([[.26,.08,0],[.37,.41,0],head],.14,coat,detail));
+  parts.push(ellipsoid(head, rhino ? [.24,.17,.135] : [.16,.104,.102], coat, detail));
+  const snout = camelid ? [.71,.67,0] : [.62, rhino ? -.02 : .035, 0];
+  if (tapir) {
+    parts.push(taperedArm([[.52,.09,0],[.66,.052,0],[.71,-.055,0]],.092,coat,detail));
+  } else {
+    parts.push(ellipsoid(snout, [.116,.063,.073], spiny || panda ? pale : coat, detail));
+  }
+  if (rhino) {
+    parts.push(taperedArm([[.61,.08,0],[.63,.20,0],[.57,.30,0]],.066,0xada298,detail));
+    parts.push(taperedArm([[.45,.115,0],[.46,.187,0],[.42,.219,0]],.042,0x9d9587,detail));
+  } else {
+    parts.push(ellipsoid([snout[0] + .094, snout[1] + .009, 0],[.02,.024,.028],0x302b27,detail));
+  }
+  for (const side of [-1,1]) {
+    parts.push(ellipsoid([head[0] + .064,head[1] + .027,side * .090],[.018,.019,.011],0x262421,detail));
+    parts.push(ellipsoid([-.02 + head[0], head[1] + .107, side * .076],
+      [.036, camelid ? .105 : rodent ? .054 : .043, .026], panda || tapir ? pale : coat, detail));
+    for (const front of [false,true]) {
+      const x = front ? .29 : -.34, z = side * breadth * .72;
+      const ground = camelid ? -.58 : tall ? -.39 : -.21;
+      parts.push(taperedArm([[x,-.05,z],[x-.044,ground*.58,z*1.18],[x+.022,ground+.025,z*1.25]],
+        rhino ? .106 : tall ? .073 : .052, coat, detail));
+      parts.push(ellipsoid([x+.040,ground+.018,z*1.25],[.069,.033,rhino ? .061 : .043],coat,detail));
+    }
+  }
+  if (rodent) {
+    const tail = new THREE.CatmullRomCurve3([vec([-.43,.046,0]),vec([-.66,.14,0]),vec([-.81,.34,.02]),vec([-.69,.59,.10])]);
+    const frames = tail.computeFrenetFrames(detail);
+    parts.push(skin(detail, detail, (u, v) => {
+      const i = Math.round(u * detail), a = v * TAU, r = .012 + .14 * Math.sin(Math.PI * (.12 + .88*u));
+      return tail.getPointAt(u).addScaledVector(frames.normals[i],r*Math.cos(a))
+        .addScaledVector(frames.binormals[i],r*Math.sin(a)).toArray();
+    }, u => panda && Math.cos(u * 44) > .1 ? pale : coat));
+  } else parts.push(taperedArm([[-.45,.03,0],[-.55,-.02,.02],[-.68,armor ? -.10 : -.07,.035]],.04,coat,detail));
+  if (spiny) {
+    const rows = Math.round(detail * .85);
+    const count = detail * 9;
+    const positions = [], colors = [], triangles = [];
+    const body = new THREE.Color(coat), tip = new THREE.Color(0xbeb38c);
+    for (let i = 0; i < count; i++) {
+      const u = (i + .5) / count, a = -.95 + 1.90 * (i % rows) / (rows - 1);
+      const r = Math.sin(Math.PI * u) ** .68;
+      const p = [-.55+u*.91,.063+Math.cos(a)*r*.20,Math.sin(a)*r*.13];
+      positions.push(...p,p[0]-.012,p[1]-.003,p[2]+.007,p[0]-.043,p[1]+.025,p[2]+.026*Math.sin(a));
+      colors.push(body.r,body.g,body.b,body.r,body.g,body.b,tip.r,tip.g,tip.b);
+      triangles.push(i*3,i*3+1,i*3+2);
+    }
+    const spikes = new THREE.BufferGeometry();
+    spikes.setAttribute("position",new THREE.Float32BufferAttribute(positions,3));
+    spikes.setAttribute("color",new THREE.Float32BufferAttribute(colors,3));
+    spikes.setAttribute("uv",new THREE.Float32BufferAttribute(new Float32Array(count*6),2));
+    spikes.setIndex(triangles); spikes.computeVertexNormals(); parts.push(spikes);
+  }
+  return parts;
+}
+
+function regionalBird(kind, detail) {
+  const duck = kind === "duck", ratite = kind === "ratite";
+  const coat = ratite ? 0x837560 : duck ? 0x968a76 : 0xd8d7ce;
+  const legColor = ratite ? 0xb69f8b : 0xd3a36c;
+  const parts = [ellipsoid([-.06,.02,0],[.44,duck?.21:.25,.20],coat,detail)];
+  const neck = duck ? [[.13,.09,0],[.27,.25,0],[.33,.30,0]]
+    : [[.16,.12,0],[.25,.34,0],[.18,.54,0],[.27,ratite?.69:.62,0]];
+  parts.push(taperedArm(neck,duck?.107:.084,coat,detail));
+  const h = neck[neck.length-1];
+  parts.push(ellipsoid(h,[.113,.092,.079],duck?0x718777:coat,detail));
+  parts.push(taperedArm([[h[0]+.06,h[1]-.025,0],[h[0]+.13,h[1]-.03,0],[h[0]+(duck?.22:.30),h[1]-.047,0]],
+    duck?.053:.038,duck?0xc4a75e:0x696459,detail));
+  for (const s of [-1,1]) {
+    parts.push(ellipsoid([h[0]+.052,h[1]+.028,s*.060],[.016,.016,.010],0x302625,detail));
+    const ground = duck ? -.24 : ratite ? -.58 : -.51;
+    parts.push(taperedArm([[-.06,-.13,s*.099],[-.12,ground*.67,s*.108],[-.076,ground,s*.113]],
+      ratite?.057:duck?.045:.029,legColor,detail));
+    parts.push(ellipsoid([-.025,ground-.009,s*.117],[duck?.125:.093,.023,duck?.067:.033],legColor,detail));
+    const feathers = Math.round(detail*.54);
+    for (let i = 0; i < feathers; i++) {
+      const t = i / feathers;
+      const g = ellipsoid([-.05 - t*.31,.095-t*.07,s*(.145+t*.043)],[.154-t*.058,.036,.025],
+        i%3?coat:0x777468,Math.max(8,Math.round(detail*.55)));
+      g.rotateX(s*.13);parts.push(g);
+    }
+  }
+  return parts;
+}
+
 function ray(detail) {
   const parts=[skin(detail*2,detail*2,(u,v)=>{
     const x=(u-0.5)*1.15,z=(v-0.5)*1.65*Math.pow(Math.sin(Math.PI*(u*0.96+0.02)),0.6);
@@ -388,6 +543,9 @@ export function createOrganismGeometry(kind,quality="ultra",variant=0) {
   else if (kind === "semi-aquatic") parts = semiAquaticAnatomy(detail,variant);
   else if (kind.startsWith("fish-")) parts = fish(kind,detail,variant);
   else if (["red-fox", "river-otter", "european-badger"].includes(kind)) parts = smallCarnivore(detail, kind);
+  else if (["duck", "wader", "ratite"].includes(kind)) parts = regionalBird(kind, detail);
+  else if (kind === "platypus") parts = platypusAnatomy(detail);
+  else if (["squirrel", "red-panda", "rhino", "tapir", "hedgehog", "armadillo", "camelid"].includes(kind)) parts = regionalMammal(kind, detail);
   else if (kind === "ray") parts = ray(detail);
   else if (kind === "octopus") parts = octopus(detail);
   else if (kind === "jelly") parts = jelly(detail);
@@ -404,6 +562,7 @@ export function createOrganismGeometry(kind,quality="ultra",variant=0) {
 export function createOrganismMaterial(kind) {
   if (BOTANICAL_KINDS.includes(kind)) return createBotanicalMaterial();
   const fishSurface=kind.startsWith("fish-");
+  const furSurface=["squirrel","red-panda","camelid","red-fox","river-otter","european-badger","platypus"].includes(kind);
   const material=new THREE.MeshPhysicalMaterial({color:0xffffff,vertexColors:true,side:THREE.DoubleSide,
     roughness:fishSurface?0.40:["mussel","crab"].includes(kind)?0.38:0.69,metalness:0,
     clearcoat:fishSurface?0.32:0.06,clearcoatRoughness:0.35,
@@ -429,6 +588,11 @@ export function createOrganismMaterial(kind) {
       float mottling=tissueNoise(anatomyPoint*18.0);
       float micro=mix(0.5,tissueNoise(anatomyPoint*190.0),1.0-smoothstep(0.001,0.008,footprint));
       diffuseColor.rgb*=0.73+mottling*0.36+(micro-0.5)*0.12;
+      ${furSurface?`
+        vec3 strand=vec3(anatomyPoint.x*38.0,anatomyPoint.y*211.0,anatomyPoint.z*183.0);
+        float strandFade=(1.0-smoothstep(0.0016,0.010,footprint))${kind==="platypus"?"*(1.0-smoothstep(0.55,0.63,anatomyPoint.x))":""};
+        diffuseColor.rgb*=1.0+(tissueNoise(strand)-0.5)*0.24*strandFade;
+      `:""}
       ${fishSurface?`
         float row=atan(anatomyPoint.z,anatomyPoint.y+0.0001)*5.0;
         vec2 scaleCell=fract(vec2(anatomyPoint.x*42.0+mod(floor(row),2.0)*0.5,row))-0.5;
@@ -439,6 +603,8 @@ export function createOrganismMaterial(kind) {
       `:""}
       ${kind==="octopus"?"diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.45,1.32,1.1),smoothstep(0.55,0.8,mottling)*0.6);":""}
     `);
+    if (kind==="platypus") shader.fragmentShader=shader.fragmentShader.replace("#include <roughnessmap_fragment>",
+      "#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,0.40,smoothstep(0.55,0.63,anatomyPoint.x));");
   };
   return material;
 }

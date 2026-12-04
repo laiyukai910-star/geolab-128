@@ -4,6 +4,9 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- Added 188 plant and 128 animal species profiles with individually authored names, habitat limits and display traits. The specimen viewer filters by common or scientific name. Named regional templates constrain membership, and land animals are checked against the raster at their render locations.
+- Added separate pinnate, fan-leaf and ground-emerging palms, segmented bamboo culms, umbrella crowns, rosettes and flowering models alongside new animal anatomies. Plants use separate leaf and bark finishes with filtered leaf veins, and selected mammals use directionally textured fur.
+
 - Added oak, birch, redcedar, heath, cattail and bunchgrass morphotypes to close-range vegetation and the specimen viewer. Curved stems and folded leaves use separate surface roughness and distance-dependent geometry.
 - Rebuilt five fish body and fin profiles, including new freshwater pike and marine mackerel. Added a European badger and dedicated red fox and river otter anatomy. Aquatic placement continues to check water type, depth, salinity and temperature.
 

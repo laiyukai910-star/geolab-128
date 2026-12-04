@@ -93,6 +93,7 @@ jobs:
           node outputs/geo-sim/tests/aquaticHabitats.test.mjs
           node outputs/geo-sim/tests/aquaticKernel.test.mjs
           node outputs/geo-sim/tests/biomeGeometry.test.mjs
+          node outputs/geo-sim/tests/speciesProfiles.test.mjs
           node outputs/geo-sim/tests/scenarioSynthesis.test.mjs
           node outputs/geo-sim/tests/landscapeEcology.test.mjs
           node outputs/geo-sim/tests/physicalCouplingInterop.test.mjs

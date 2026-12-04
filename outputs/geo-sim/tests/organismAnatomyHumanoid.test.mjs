@@ -137,12 +137,13 @@ for (const [name, fn, variants, limit] of [
       const position = geometry.getAttribute("position");
       assert.ok(position.count > 0, "geometry must not be empty");
       for (const name of ATTRIBUTES) assert.ok(geometry.getAttribute(name), `missing ${name}`);
+      geometry.dispose();
     } catch (error) {
       failures.push(`${species.id} (${species.geometryClass} -> ${kind}): ${error.message}`);
     }
   }
   assert.deepEqual(failures, [], `every species must build a mesh; failures:\n${failures.join("\n")}`);
-  assert.equal(WILDLIFE_SPECIES.length, 44, "the catalogue size is pinned so a new species is noticed");
+  assert.equal(WILDLIFE_SPECIES.length, 175, "the catalogue size is pinned so a new species is noticed");
 }
 
 // Every terrestrial class now has a real anatomy rather than the generic part assembly.
@@ -229,6 +230,6 @@ for (const [name, fn, variants, limit] of [
 
 const human = measure(humanAnatomy(48, 0), "summary");
 console.log(
-  `Humanoid anatomies verified (44/44 species build a mesh; human standing ${human.vertices} vertices at detail 48, ` +
+  `Animal anatomies verified (${WILDLIFE_SPECIES.length} species build a mesh; human standing ${human.vertices} vertices at detail 48, ` +
   `${human.size.map(v => v.toFixed(3)).join(" x ")} tall-first) passed`
 );

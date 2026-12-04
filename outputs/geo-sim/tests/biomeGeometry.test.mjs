@@ -9,7 +9,7 @@ const {buildRiverGeometry}=await import("../src/riverGeometry.js");
 const {sampleStratumColor,volumeDisplayConfig}=await import("../src/terrainVolume.js");
 const {createHabitatAssemblies,sessileHabitatSites}=await import("../src/habitatAssemblies.js");
 // Pinned so adding an anatomy is a deliberate act rather than a silent change to this loop.
-assert.equal(ORGANISM_KINDS.length,39,'the anatomy library size is pinned so a new kind is noticed');
+assert.equal(ORGANISM_KINDS.length,50,'the anatomy library size is pinned so a new kind is noticed');
 for(const kind of ORGANISM_KINDS){
   const geometry=createOrganismGeometry(kind,"high"),repeat=createOrganismGeometry(kind,"high");
   assert.deepEqual(geometry.getAttribute("position").array,repeat.getAttribute("position").array);

@@ -8,6 +8,7 @@ const EXACT = Object.freeze({
   "实景扫描模型":"Scanned reference model","本地扫描模型加载失败，请重试。":"Local reference model could not load. Please retry.",
   "溪流鳟鱼型":"Stream trout morphotype","淡水鲈鱼型":"Freshwater perch morphotype","珊瑚礁鱼型":"Reef fish morphotype",
   "狗鱼型":"Pike morphotype","鲭鱼型":"Mackerel morphotype","欧洲獾":"European badger",
+  "筛选物种":"Filter species",
   "栎树型":"Oak morphotype","桦树型":"Birch morphotype","红柏型":"Redcedar morphotype",
   "石南灌丛":"Heath shrub","香蒲":"Cattail","丛生禾草":"Bunchgrass",
   "近岸鳐鱼型":"Coastal ray morphotype","礁栖章鱼型":"Reef octopus morphotype","钵水母型":"Jellyfish morphotype",
@@ -510,7 +511,7 @@ function preserveWhitespace(source, translated) {
   return `${leading}${translated.trim()}${trailing}`;
 }
 
-function translate(source) {
+export function translate(source) {
   if (!hasHan(source)) return source;
   const trimmed = source.trim();
   if (EXACT[trimmed]) return preserveWhitespace(source, EXACT[trimmed]);

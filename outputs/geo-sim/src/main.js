@@ -105,7 +105,8 @@ import {
   CONTINENT_TEMPLATES,
   getContinentTemplate
 } from "./continentTemplates.js";
-import { setupLocalization } from "./localization.js";
+import { setupLocalization, translate } from "./localization.js";
+import { PLANT_SPECIES, ANIMAL_SPECIES, SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { manualInfrastructureCoordinatePairs, manualInfrastructureFeatureBounds } from "./manualInfrastructureFeatureList.js";
 import { buildScenarioSynthesis, makeScenarioSynthesisMarkdown } from "./scenarioSynthesis.js";
 
@@ -628,6 +629,8 @@ function populateContinentTemplateOptions() {
 
 function populateWildlifeReleaseSpeciesOptions() {
   if (!wildlifeReleaseSpecies) return;
+  const selected = wildlifeReleaseSpecies.value;
+  const zh = globalThis.__geoLabLocale?.locale === "zh-CN";
   wildlifeReleaseSpecies.innerHTML = "";
   const grouped = new Map();
   for (const species of WILDLIFE_SPECIES) {
@@ -641,11 +644,63 @@ function populateWildlifeReleaseSpeciesOptions() {
     for (const species of speciesRows) {
       const option = document.createElement("option");
       option.value = species.id;
-      option.textContent = `${species.labelZh} · 营养级 ${format(species.trophicLevel, 1)}`;
+      const name = zh ? species.labelZh : species.labelEn ?? translate(species.labelZh);
+      option.textContent = `${name} · ${zh ? "营养级" : "trophic level"} ${format(species.trophicLevel, 1)}`;
       group.appendChild(option);
     }
     wildlifeReleaseSpecies.appendChild(group);
   }
+  if (selected) wildlifeReleaseSpecies.value = selected;
+}
+
+function populateSpeciesSpecimens() {
+  const select = document.getElementById("specimenKind");
+  const search = document.getElementById("specimenSearch");
+  const query = search.value.trim().toLowerCase();
+  const selected = select.value;
+  const zh = globalThis.__geoLabLocale?.locale === "zh-CN";
+  const matches = [];
+  for (const group of select.querySelectorAll("[data-species-options]")) group.remove();
+  for (const [label, profiles] of [[zh ? "植物" : "Plants", PLANT_SPECIES], [zh ? "动物" : "Animals", ANIMAL_SPECIES]]) {
+    const group = document.createElement("optgroup");
+    group.dataset.speciesOptions = "";
+    group.label = label;
+    for (const profile of profiles) {
+      const names = `${profile.labelZh} ${profile.labelEn} ${profile.scientificName}`;
+      if (query && !names.toLowerCase().includes(query)) continue;
+      const name = zh ? profile.labelZh : profile.labelEn;
+      const option = new Option(`${name} · ${profile.scientificName}`, profile.id);
+      group.appendChild(option);
+      matches.push(profile.id);
+    }
+    if (group.children.length) select.appendChild(group);
+  }
+  if (matches.includes(selected) || !query) {
+    if (Array.from(select.options).some(option => option.value === selected)) select.value = selected;
+  } else if (matches.length) select.value = matches[0];
+  updateSpecimenHabitat();
+}
+
+function updateSpecimenHabitat() {
+  const profile = SPECIMEN_BY_ID.get(document.getElementById("specimenKind").value);
+  const readout = document.getElementById("specimenHabitat");
+  readout.hidden = !profile;
+  if (!profile) return;
+  const zh = globalThis.__geoLabLocale?.locale === "zh-CN";
+  const habitats = {
+    forest: ["林地", "Forest"], open: ["开阔地", "Open habitat"], dry: ["干旱地", "Dry habitat"],
+    wet: ["湿地", "Wetland"], rock: ["岩地", "Rocky habitat"], alpine: ["高山带", "Alpine"],
+    shore: ["海岸", "Coastal"], freshwater: ["淡水", "Freshwater"], marine: ["海水", "Marine"]
+  };
+  const range = ([lo, hi], unit) => `${lo}\u2013${hi} ${unit}`;
+  const parts = [
+    habitats[profile.habitat][zh ? 0 : 1],
+    `${zh ? "温度" : "Temperature"} ${range(profile.temperatureC, "\u00b0C")}`,
+    profile.depthRangeM ? `${zh ? "水深" : "Depth"} ${range(profile.depthRangeM, "m")}`
+      : `${zh ? "海拔上限" : "Max elevation"} ${profile.maxElevationM} m`
+  ];
+  if (profile.precipitationMm) parts.push(`${zh ? "年降水" : "Annual rain"} ${range(profile.precipitationMm, "mm")}`);
+  readout.textContent = parts.join(" \u00b7 ");
 }
 
 function localizedWildlifeGuild(guild) {
@@ -902,6 +957,13 @@ function bindUi() {
   document.getElementById("playTime").addEventListener("click", toggleTimePlayback);
   document.getElementById("queueWildlifeRelease")?.addEventListener("click", queueWildlifeReleaseBatch);
   document.getElementById("inspectOrganism")?.addEventListener("click",()=>renderer.inspectOrganism(document.getElementById("specimenKind").value));
+  populateSpeciesSpecimens();
+  document.getElementById("specimenSearch").addEventListener("input", populateSpeciesSpecimens);
+  document.getElementById("specimenKind").addEventListener("change", updateSpecimenHabitat);
+  window.addEventListener("geolab:localechange", () => {
+    populateSpeciesSpecimens();
+    populateWildlifeReleaseSpeciesOptions();
+  });
   document.getElementById("leaveOrganismInspector")?.addEventListener("click",()=>renderer.leaveOrganismInspector());
   document.getElementById("leaveReferenceInspector")?.addEventListener("click",()=>renderer.leaveOrganismInspector());
   document.getElementById("inspectReferenceAsset")?.addEventListener("click",async event=>{

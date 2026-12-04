@@ -1,4 +1,5 @@
 import { aquaticContext, aquaticSite, aquaticFit, AQUATIC_PROFILES, WATER_MARINE } from "./aquaticHabitats.js";
+import { ANIMAL_SPECIES, animalLandFit, speciesCellSite } from "./speciesProfiles.js";
 
 const REPRESENTATIVE_ADULT_BODY_MASS_KG = Object.freeze({
   red_deer: 180,
@@ -256,7 +257,8 @@ export const WILDLIFE_SPECIES = Object.freeze([
     humanTolerance: 0.06, aquaticAffinity: 0.76, flowAffinity: 0.3, movementKmPerDay: 82,
     regions: ["oceania_volcanic_arc", "south_america_patagonia", "antarctica_plateau"]
   }),
-  ...AQUATIC_PROFILES.map(p=>species(p.id,p.labelZh,p.geometryClass,p.colorHex,p.bodyScale,p))
+  ...AQUATIC_PROFILES.map(p=>species(p.id,p.labelZh,p.geometryClass,p.colorHex,p.bodyScale,p)),
+  ...ANIMAL_SPECIES.map(p => species(p.id, p.labelZh, p.geometryClass, p.colorHex, p.bodyScale, p))
 ]);
 
 export const ECOSYSTEM_GUILDS = Object.freeze([
@@ -478,8 +480,8 @@ export function buildWildlifeState(model, params = {}, network = model?.landscap
     const suitability = new Float32Array(network.blocks.length);
     const capacity = new Float32Array(network.blocks.length);
     const regionalAffinity = continentAffinity(speciesRecord, continentTemplate);
-    for (const block of network.blocks) {
-      const regionalScale = regionalAffinity <= 0 ? 0 : 0.35 + regionalAffinity * 0.65;
+    if (regionalAffinity > 0) for (const block of network.blocks) {
+      const regionalScale = .35 + regionalAffinity * .65;
       suitability[block.blockId] = habitatSuitability(speciesRecord, block, habitatSensitivity) * regionalScale;
     }
     suitabilityBySpecies[speciesRecord.id] = suitability;
@@ -491,6 +493,7 @@ export function buildWildlifeState(model, params = {}, network = model?.landscap
     const capacity = capacityBySpecies[speciesRecord.id];
     for (const block of network.blocks) {
       const value = clamp01(suitability[block.blockId]);
+      if (value === 0) continue;
       const usableAreaKm2 = speciesEffectiveHabitatAreaKm2(speciesRecord, block);
       const connectivity = functionalConnectivity(speciesRecord, block);
       capacity[block.blockId] = usableAreaKm2 * speciesRecord.density * Math.pow(value, 1.42) * abundance * (0.52 + connectivity * 0.48);
@@ -603,7 +606,7 @@ export function buildWildlifeState(model, params = {}, network = model?.landscap
   const migrationLinks = enabled ? buildMigrationLinks(network, suitabilityBySpecies, migrationStrength) : [];
   const blockStates = network.blocks.map((block) => wildlifeBlockState(block, WILDLIFE_SPECIES, suitabilityBySpecies, capacityBySpecies));
   const agents = enabled && maxAgents > 0
-    ? buildWildlifeAgents(model, network, populations, suitabilityBySpecies, capacityBySpecies, maxAgents)
+    ? buildWildlifeAgents(model, network, populations, suitabilityBySpecies, capacityBySpecies, maxAgents, finite(params.seaLevel, 0))
     : [];
   const active = populations.filter((row) => row.populationEstimate >= 0.5);
   const totalPopulationEstimate = populations.reduce((sum, row) => sum + row.populationEstimate, 0);
@@ -691,7 +694,7 @@ function buildWildlifeReleaseOutcome(release, speciesRecord, network, suitabilit
     if (release.targetBlockId !== null) return block.blockId === release.targetBlockId;
     return releaseHabitatMatches(block, release.targetHabitat);
   });
-  const considered = candidates.length ? candidates : network.blocks;
+  const considered = candidates;
   const ranked = considered
     .map((block) => ({ blockId: block.blockId, suitability: clamp01(suitability[block.blockId]) }))
     .sort((a, b) => b.suitability - a.suitability)
@@ -1210,6 +1213,12 @@ function habitatSuitability(speciesRecord, block, sensitivity) {
     const sites=block.aquaticSites?.[speciesRecord.aquaticEnvironment]||[];
     return mean(sites,site=>aquaticFit(speciesRecord,site))*clamp01(1-block.disturbancePressure)*clamp01(1-block.meanImpervious);
   }
+  if (speciesRecord.scientificName && !animalLandFit(speciesRecord, {
+    temperatureC: block.meanTemperatureC, elevationM: block.meanElevationM, landFraction: block.landFraction,
+    vegetation: block.meanVegetation, canopyM: block.meanCanopyHeightM, aridity: block.aridityIndex ?? Infinity,
+    wet: block.aquaticAreaKm2?.freshwater > 0 || (block.meanWetness >= .59 && block.hydrologicConnectivity > .30),
+    shore: block.aquaticAreaKm2?.marine > 0, slopeDeg: block.meanSlopeDeg
+  })) return 0;
   const elevation = closeness(block.meanElevationM, speciesRecord.elevation[0], speciesRecord.elevation[1]);
   const slope = closeness(clamp01(block.meanSlopeDeg / 45), speciesRecord.slope[0], speciesRecord.slope[1]);
   const vegetation = closeness(block.meanVegetation, speciesRecord.vegetation[0], speciesRecord.vegetation[1]);
@@ -1312,8 +1321,9 @@ function wildlifeBlockState(block, speciesRecords, suitabilityBySpecies, capacit
   };
 }
 
-function buildWildlifeAgents(model, network, populations, suitabilityBySpecies, capacityBySpecies, maxAgents) {
-  const active = populations.filter((row) => row.populationEstimate >= 0.5);
+function buildWildlifeAgents(model, network, populations, suitabilityBySpecies, capacityBySpecies, maxAgents, seaLevel) {
+  const active = populations.filter((row) => row.populationEstimate >= 0.5)
+    .sort((a, b) => b.populationEstimate - a.populationEstimate).slice(0, maxAgents);
   if (!active.length || maxAgents <= 0) return [];
   const total = active.reduce((sum, row) => sum + row.populationEstimate, 0);
   const allocations = new Map(active.map((row) => [row.speciesId, 1]));
@@ -1323,14 +1333,14 @@ function buildWildlifeAgents(model, network, populations, suitabilityBySpecies, 
     allocations.set(row.speciesId, allocations.get(row.speciesId) + extra);
   }
   let allocated = Array.from(allocations.values()).reduce((sum, value) => sum + value, 0);
-  const ranked = [...active].sort((a, b) => b.populationEstimate - a.populationEstimate);
   for (let i = 0; allocated < maxAgents; i += 1, allocated += 1) {
-    const row = ranked[i % ranked.length];
+    const row = active[i % active.length];
     allocations.set(row.speciesId, allocations.get(row.speciesId) + 1);
   }
   const agents = [];
   for (const population of active) {
     const speciesRecord = WILDLIFE_SPECIES.find((row) => row.id === population.speciesId);
+    const seed = Array.from(speciesRecord.id).reduce((value, letter) => Math.imul(value, 31) + letter.charCodeAt(0), 0);
     const count = allocations.get(population.speciesId) || 0;
     const suitability = suitabilityBySpecies[population.speciesId];
     const capacity = capacityBySpecies[population.speciesId];
@@ -1339,7 +1349,7 @@ function buildWildlifeAgents(model, network, populations, suitabilityBySpecies, 
       .filter((row) => row.weight > 0.001);
     const weightTotal = weightedBlocks.reduce((sum, row) => sum + row.weight, 0);
     for (let ordinal = 0; ordinal < count && agents.length < maxAgents; ordinal += 1) {
-      const sample = deterministic01(ordinal, speciesRecord.id.length * 31, model.n + 17) * weightTotal;
+      const sample = deterministic01(ordinal, seed, model.n + 17) * weightTotal;
       let cursor = 0;
       let selected = weightedBlocks[weightedBlocks.length - 1];
       for (const row of weightedBlocks) {
@@ -1353,13 +1363,34 @@ function buildWildlifeAgents(model, network, populations, suitabilityBySpecies, 
       const sites=speciesRecord.aquaticEnvironment?(block.aquaticSites?.[speciesRecord.aquaticEnvironment]||[]).filter(site=>aquaticFit(speciesRecord,site)>0):null;
       if(sites && !sites.length)continue;
       const waterSite=sites?.[Math.min(sites.length-1,Math.floor(rx*sites.length))];
+      let xKm = lerp(block.x0Km, block.x1Km, .08 + rx * .84);
+      let yKm = lerp(block.y0Km, block.y1Km, .08 + ry * .84);
+      if (waterSite) {
+        xKm = (waterSite.index % model.n) / (model.n - 1) * model.sizeKm;
+        yKm = Math.floor(waterSite.index / model.n) / (model.n - 1) * model.sizeKm;
+      } else if (speciesRecord.scientificName) {
+        let placed = false;
+        for (let attempt = 0; attempt < 18; attempt++) {
+          const px = lerp(block.x0Km, block.x1Km, deterministic01(ordinal, attempt, seed + 71));
+          const py = lerp(block.y0Km, block.y1Km, deterministic01(ordinal, attempt, seed + 97));
+          const gx = Math.round(px / model.sizeKm * (model.n - 1));
+          const gy = Math.round(py / model.sizeKm * (model.n - 1));
+          const site = speciesCellSite(model, gy * model.n + gx, seaLevel, network);
+          if (site.impervious > .48 || !animalLandFit(speciesRecord, site)) continue;
+          xKm = gx / (model.n - 1) * model.sizeKm;
+          yKm = gy / (model.n - 1) * model.sizeKm;
+          placed = true;
+          break;
+        }
+        if (!placed) continue;
+      }
       agents.push({
         agentId: `${speciesRecord.id}-${ordinal}`,
         speciesId: speciesRecord.id,
         geometryClass: speciesRecord.geometryClass,
         blockId: block.blockId,
-        xKm: waterSite?(waterSite.index%model.n)/(model.n-1)*model.sizeKm:lerp(block.x0Km, block.x1Km, 0.08 + rx * 0.84),
-        yKm: waterSite?Math.floor(waterSite.index/model.n)/(model.n-1)*model.sizeKm:lerp(block.y0Km, block.y1Km, 0.08 + ry * 0.84),
+        xKm,
+        yKm,
         waterSite,
         elevationM: block.meanElevationM,
         headingRad: deterministic01(ordinal, block.blockId, 509) * Math.PI * 2,

@@ -1,3 +1,5 @@
+import { PLANT_SPECIES, nativeToTemplate, plantSpeciesFit, speciesCellSite } from "./speciesProfiles.js";
+
 const FOREST_COVERS = new Set([41, 42, 43]);
 const OPEN_COVERS = new Set([52, 71, 81]);
 const WETLAND_COVERS = new Set([90, 95]);
@@ -40,6 +42,9 @@ export function planLocalVegetationStands(model, centerXKm, centerZKm, options =
   if (!budget) return [];
   const seed = Number(options.seed) || 0;
   const seaLevel = Number(options.seaLevel) || 0;
+  const template = options.continentTemplate || "global_custom";
+  const pool = PLANT_SPECIES.filter(profile => nativeToTemplate(profile, template));
+  const floraByCell = new Map();
   const minX = Math.ceil((centerXKm - radiusKm) / spacingKm);
   const maxX = Math.floor((centerXKm + radiusKm) / spacingKm);
   const minZ = Math.ceil((centerZKm - radiusKm) / spacingKm);
@@ -54,7 +59,7 @@ export function planLocalVegetationStands(model, centerXKm, centerZKm, options =
     if (gx < 0 || gz < 0 || gx > n - 1 || gz > n - 1) continue;
     if (bilinear(model.height, n, gx, gz) <= seaLevel) continue;
     const cover = bilinear(vegetation, n, gx, gz);
-    if (cover < 0.28) continue;
+    if (cover < 0.15) continue;
     const cell = Math.round(gz) * n + Math.round(gx);
     const landCover = model.surface.landCover?.[cell] || 0;
     const vegetationType = model.surface.vegetationType?.[cell] || 0;
@@ -73,7 +78,30 @@ export function planLocalVegetationStands(model, centerXKm, centerZKm, options =
       + patchNoise(wx, wz, 0.11, seed + 47) * 0.3;
     const localDensity = Math.max(0.08, Math.min(1, cover * density * (0.16 + patch * 1.7)));
     if (random01(x, z, seed + 23) > localDensity) continue;
-    result.push({ x: wx, z: wz, kind, cover, canopyM, landCover,
+    if (!floraByCell.has(cell)) {
+      const site = speciesCellSite(model, cell, seaLevel);
+      site.kind = kind;
+      site.tree = canopyM > 4.5;
+      site.forest = canopyM > 4.5 && cover > .43;
+      site.needleOnly = canopyM > 4.5 && landCover === 42;
+      site.broadleafOnly = canopyM > 4.5 && landCover === 41;
+      const matches = [];
+      let totalWeight = 0;
+      for (const profile of pool) {
+        // Keep the canopy and the ground layer distinct in a single sampled vegetation slot.
+        if (site.tree && !profile.woody && profile.habitat !== "wet") continue;
+        const weight = plantSpeciesFit(profile, site, template);
+        if (weight <= 0) continue;
+        totalWeight += weight;
+        matches.push({ profile, cumulative: totalWeight });
+      }
+      floraByCell.set(cell, { matches, totalWeight });
+    }
+    const { matches, totalWeight } = floraByCell.get(cell);
+    const target = (patchNoise(wx, wz, .075, seed + 587) * .68 + random01(x, z, seed + 593) * .32) * totalWeight;
+    const speciesId = matches.find(match => match.cumulative >= target)?.profile.id;
+    if (!speciesId && cover < .28) continue;
+    result.push({ x: wx, z: wz, kind, cover, canopyM, landCover, speciesId,
       variant: Math.floor(random01(x, z, seed + 29) * 3),
       scale: 0.59 + random01(x, z, seed + 31) * 0.75 + patch * 0.16,
       rotation: random01(x, z, seed + 37) * Math.PI * 2,
