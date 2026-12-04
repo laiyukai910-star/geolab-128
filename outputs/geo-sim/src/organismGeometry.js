@@ -254,12 +254,12 @@ function platypusAnatomy(detail) {
     return belly.clone().lerp(coat,smooth(upper,-.73,.37)).lerp(snout,face);
   })];
   for (const side of [-1,1]) {
-    parts.push(ellipsoid([.506,.114,side*.065],[.024,.019,.011],0x514234,detail));
-    parts.push(ellipsoid([.518,.118,side*.071],[.014,.013,.008],0x181619,detail));
+    parts.push(ellipsoid([.506,.096,side*.069],[.024,.017,.012],0x514234,detail));
+    parts.push(ellipsoid([.518,.101,side*.075],[.014,.012,.008],0x181619,detail));
     parts.push(ellipsoid([.718,.040,side*.047],[.011,.003,.006],0x423c38,detail));
     for (const front of [false,true]) {
       const ankleX = front ? .15 : -.46, ankleY = front ? -.136 : -.092, ankleZ = front ? .171 : .118;
-      parts.push(taperedArm([[ankleX+.09,-.032,side*(ankleZ-.072)],
+      parts.push(taperedArm([[front ? .20 : -.35,.021,side*.041],
         [ankleX-.034,ankleY+.036,side*ankleZ],[ankleX,ankleY,side*(ankleZ+.032)]],
       front ? .061 : .047,0x5c4d41,detail));
       const points = front ? 5 : 4, length = front ? .161 : .119;
@@ -267,8 +267,8 @@ function platypusAnatomy(detail) {
       parts.push(skin(detail,detail,(u,v)=>{
         const a = v * TAU, t = Math.sin(u*Math.PI)**.54;
         const digits = .012 * Math.cos(points * a) * smooth(u,.50,.95);
-        return [ankleX + (length + digits)*u,ankleY + Math.cos(a)*.014*t,
-          side*(ankleZ+.018+.06*u) + Math.sin(a)*span*t*(.65+.48*u)];
+        return [ankleX - .030 + (length + digits)*u,ankleY + Math.cos(a)*.014*t,
+          side*(ankleZ+.018+.064*u) + Math.sin(a)*span*t*(.65+.48*u)];
       },(u,v)=>new THREE.Color(0x696360).multiplyScalar(.81+.19*Math.cos(v*TAU)+.11*Math.cos(v*points*TAU)*u)));
     }
   }
