@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MATERIAL_FILTERING_GLSL } from "./materialFiltering.js";
 import { caveFieldGLSL } from "./caveField.js";
 
 export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacingM=1.571,profile=null) {
@@ -11,7 +12,7 @@ export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacin
   material.userData.beddingSpacingM = Number(beddingSpacingM) || 1.571;
   material.userData.stratumProfile = profile;
   if (profile) material.addEventListener("dispose", () => profile.texture.dispose());
-  material.customProgramCacheKey = () => `geolab-continuous-strata-v4:${inspectionFill}:${seamFrequency.toFixed(4)}:${profile?.layerCount || 0}:${JSON.stringify(cave)}`;
+  material.customProgramCacheKey = () => `geolab-continuous-strata-v6:${inspectionFill}:${seamFrequency.toFixed(4)}:${profile?.layerCount || 0}:${JSON.stringify(cave)}`;
   material.onBeforeCompile = shader => {
     if (profile) {
       shader.uniforms.rockProfile = { value: profile.texture };
@@ -26,6 +27,7 @@ export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacin
         ${profile ? "rockProfileUv = stratumUv;" : ""}`);
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
       varying vec3 rockCoord; varying vec3 rockPosition;
+      ${MATERIAL_FILTERING_GLSL}
       ${profile ? `
       varying vec2 rockProfileUv;
       uniform sampler2D rockProfile;
@@ -85,16 +87,31 @@ export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacin
         float bedding=rockDetail(beddingCoord,1.0,beddingFootprint);
         float micrograin=rockDetail(grainCoord,0.009,footprint);
         float seamPhase=rockCoord.y*${seamFrequency.toFixed(8)}+(weather-0.5)*0.7;
-        float lamina=(0.5+0.5*sin(seamPhase))*(1.0-smoothstep(1.0,3.14,fwidth(seamPhase)));
-        float rockHeight=mineral*0.005+grain*0.001+micrograin*0.0003+lamina*0.003;
+        float lamina=0.5+0.5*sin(seamPhase)*(1.0-smoothstep(1.0,3.14,fwidth(seamPhase)));
+        // Illustrative mineral stains, not a groundwater saturation field.
+        vec3 stainCoord=vec3(grainCoord.x*2.2,grainCoord.y*0.06,grainCoord.z*2.2)+13.0;
+        float stainFootprint=max(length(dFdx(stainCoord)),length(dFdy(stainCoord)));
+        float seepage=rockDetail(stainCoord,0.9,stainFootprint);
+        float seep=smoothstep(0.6,0.9,seepage)*(1.0-smoothstep(1.0,6.0,footprint));
+        // Cross-cutting mineral veins: later fluids filled fractures after the beds were laid down, so
+        // they ignore the bedding and cut across it.
+        float vein=smoothstep(0.84,0.96,rockDetail(vec3(rockCoord.x,rockCoord.z,rockCoord.y*0.12)+53.0,2.6,footprint));
+        float iron=smoothstep(0.62,0.88,rockDetail(grainCoord+71.0,7.0,footprint));
+        float rockHeight=mineral*0.005+grain*0.001+micrograin*0.0003+lamina*0.003+vein*0.0012;
         diffuseColor.rgb *= 0.83+weather*0.20+(bedding-0.5)*0.08+(grain-0.5)*0.14;
         diffuseColor.rgb*=0.98+lamina*0.045+(micrograin-0.5)*0.10;
+        diffuseColor.rgb*=1.0-seep*0.17;
+        diffuseColor.rgb+=vein*vec3(0.075,0.072,0.062);
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.16,1.04,0.84),iron*0.28);
         diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(1.08,0.99,0.87),smoothstep(0.58,0.8,weather)*0.32);
       `)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
-        roughnessFactor=clamp(0.84+(grain-0.5)*0.16,0.64,0.97);`)
+        // Seepage wets the face and mineral veins stand proud and polish differently from the host rock.
+        roughnessFactor=clamp(0.84+(grain-0.5)*0.16-seep*0.2+vein*0.05,0.52,0.97);`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-        normal=rockNormal(normal,rockHeight);`)
+        vec3 rockBaseNormal=normal;
+        normal=rockNormal(normal,rockHeight);
+        roughnessFactor=materialFilteredRoughness(roughnessFactor,rockBaseNormal,normal);`)
       .replace("#include <emissivemap_fragment>", `#include <emissivemap_fragment>
         totalEmissiveRadiance+=diffuseColor.rgb*${inspectionFill.toFixed(4)};`);
   };

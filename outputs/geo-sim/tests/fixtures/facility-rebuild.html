@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {createProceduralGeometry} from '../../src/proceduralAssets.js';
 import {REBUILT_FACILITY_KINDS} from '../../src/facilityGeometry.js';
-import {applyConstructionFinish} from '../../src/constructionMaterial.js';
+import {applyAssetSurfaceFinish} from '../../src/assetSurfaceFinish.js';
 import {buildRiverGeometry} from '../../src/riverGeometry.js';
 import {createRiverMaterial} from '../../src/riverMaterial.js';
 const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
@@ -27,7 +27,7 @@ function show(kind){
  }else{
    const kinds=kind==='all'?REBUILT_FACILITY_KINDS:[kind];
    kinds.forEach((name,i)=>{
-     const material=applyConstructionFinish(new THREE.MeshPhysicalMaterial({vertexColors:true,color:0xffffff,roughness:0.65,metalness:0.025}), 'masonry',true);
+     const material=applyAssetSurfaceFinish(new THREE.MeshPhysicalMaterial({vertexColors:true,color:0xffffff,roughness:0.65,metalness:0.025}), 'masonry', {authoredResponse:true});
      const mesh=new THREE.InstancedMesh(createProceduralGeometry(name,'ultra',0),material,1);
      const p=kind==='all'?[(i%6-2.5)*1.5,0,(Math.floor(i/6)-1.5)*1.6]:[0,0,0];
      const scale=({'stadium-bowl':[1,0.28,1],'solar-panel-frame':[1,0.08,0.75],'crowned-road':[1,0.07,0.65],'hipped-roof':[1,0.35,0.8],'turbine-blade':[0.23,1,0.07],'crane-boom':[1,0.35,0.15]})[name]||[1,1,1];

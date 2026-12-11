@@ -4,6 +4,7 @@ import { caveDistance, cavePlanPassages } from "./caveField.js";
 import { createOrganismGeometry, createOrganismMaterial } from "./organismGeometry.js";
 import { createGeologyMaterial } from "./geologyMaterial.js";
 import { lithologyDisplayColor } from "./geoLithology.js";
+import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
 
 // The cavity wall is the host rock. Its tone comes from the lithology the passage plan was derived
@@ -74,7 +75,9 @@ export function createCaveDisplay(plan,clippingPlanes) {
   light.position.fromArray(plan.center).add(new THREE.Vector3(plan.halfSize[0]*0.3,0,0));group.add(light);
   // Speleothems are geometry in the illustrative cavity, not an inferred deposition rate.
   const dripGeometry=speleothemGeometry(true),floorGeometry=speleothemGeometry(false);
-  const dripMaterial=new THREE.MeshStandardMaterial({color:0xc3b493,roughness:0.86,clippingPlanes,emissive:0x665742,emissiveIntensity:0.15});
+  // Speleothems are calcite, so they take the mineral finish rather than a flat fill; they stay
+  // geometry in the illustrative cavity, not an inferred deposition rate.
+  const dripMaterial=applyAssetSurfaceFinish(new THREE.MeshStandardMaterial({color:0xc3b493,roughness:0.86,clippingPlanes,emissive:0x665742,emissiveIntensity:0.15}),"mineral",{kind:"flowstone"});
   for(let i=0;i<40;i++){
     const random=n=>{const v=Math.sin((n+1)*127.1)*43758.5453;return v-Math.floor(v);};
     const x=-0.7+random(i*2)*1.4,z=-0.2+random(i*2+1)*0.44;

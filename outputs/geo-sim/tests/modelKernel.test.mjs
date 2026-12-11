@@ -43,7 +43,7 @@ const state = applyRustAuthoritativeSurfaceLayers(model, {
   transport: "browser-wasm",
   durationMs: 12,
   report: envelope.report
-});
+}, { seaLevel: Number(params.seaLevel) });
 assert.equal(state.status, "applied");
 assert.equal(state.appliedLayers.length, 13);
 assert.equal(model.flowRouting, "mfd");
@@ -54,7 +54,42 @@ assert.equal(model.hydroBudget.method, "rust-authoritative-annual-water-partitio
 assert.ok(model.retainedFlowAnnualM3[5] > 0);
 assert.ok(model.rustAuthoritative.comparison.dominantReceiverAgreement >= 0);
 
+// The commit replaces actual ET. A water balance left on the working-layer ET then answers a different
+// question from the partition in the same model: before this check, every land cell at 32² disagreed
+// with its own committed terms (up to 305 mm/yr in a wet scenario), and the hazard, subsurface and
+// ecology readers consumed the stale balance. The runoff coefficient must stay the fraction of
+// post-demand, post-ET water the kernel routed, not a fraction of total input.
+let balanceChecked = 0;
+let coefficientChecked = 0;
+for (let index = 0; index < model.height.length; index += 1) {
+  if (!(model.height[index] > Number(params.seaLevel))) {
+    assert.equal(model.surface.waterBalance[index], 0, `open-water cell ${index} must not carry a land water balance`);
+    continue;
+  }
+  const precipitation = Math.max(0, model.precipitation[index] || 0);
+  const irrigation = Math.max(0, model.infrastructureInfluence?.irrigationMm?.[index] ?? 0);
+  const availableWater = Math.max(0, precipitation + irrigation - (model.hydroBudget.allocatedDemandMm[index] ?? 0));
+  const actualEt = Math.max(0, model.surface.actualEvapotranspiration[index] ?? 0);
+  const partitionable = Math.max(0, availableWater - actualEt);
+  assert.ok(Math.abs(model.surface.waterBalance[index] - partitionable) < 1e-3,
+    `cell ${index} water balance must use the committed ET and demand, not the working-layer balance`);
+  balanceChecked += 1;
+  if (partitionable > 1e-3) {
+    const expected = Math.min(0.95, Math.max(0, (model.hydroBudget.localRunoffDepthMm[index] ?? 0) / partitionable));
+    assert.ok(Math.abs(model.runoffCoefficient[index] - expected) < 1e-5,
+      `cell ${index} runoff coefficient must be the committed runoff fraction, not runoff over total input`);
+    coefficientChecked += 1;
+  }
+}
+assert.ok(balanceChecked > 0 && coefficientChecked > 0,
+  "the committed partition must be checked on land cells that route water");
+
+const committedBalance = Float32Array.from(model.surface.waterBalance);
 refreshModelAfterKernelIntegration(model, params);
+for (let index = 0; index < model.height.length; index += 1) {
+  assert.equal(model.surface.waterBalance[index], committedBalance[index],
+    `refresh must not restore the working-layer balance at ${index}`);
+}
 assert.equal(model.lastUpdateMode, "rust-authoritative");
 assert.equal(model.stats.rustAuthoritative.status, "applied");
 assert.equal(model.physicalCoupling.summary.failedGateCount, 0);

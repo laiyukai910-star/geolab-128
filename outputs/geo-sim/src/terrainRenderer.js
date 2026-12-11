@@ -5,7 +5,7 @@ import { createBotanicalGeometry, createBotanicalMaterial, standBotanicalKind, s
 import { SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { FoliageInstances } from "./foliageInstances.js";
 import { planLocalVegetationStands } from "./localVegetationStands.js";
-import { applyConstructionFinish } from "./constructionMaterial.js";
+import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
 import { REBUILT_FACILITY_KINDS } from "./facilityGeometry.js";
 import { ScannedAssetLibrary } from "./scannedAssets.js";
 import { ScannedRockInstances } from "./scannedRockInstances.js";
@@ -38,6 +38,7 @@ import {
   ensureGeometryColors,
   proceduralAssetDiagnostics,
   semanticAssetKind,
+  supportsAssetSurfaceFinish,
   wildlifeProceduralKind, wildlifeOrganismVariant
 } from "./proceduralAssets.js";
 import {
@@ -491,7 +492,11 @@ export class TerrainRenderer {
     this.renderLoadStats = null;
     this.blockDetailAtlasCache = new WeakMap();
     this.sharedGeometryCache = new Map();
-    this.scannedAssets = new ScannedAssetLibrary();
+    // The scanned reference is inspected close up, which is exactly where a 2K map needs every bit of
+    // anisotropic filtering the device offers.
+    this.scannedAssets = new ScannedAssetLibrary(null, {
+      maxAnisotropy: this.renderer.capabilities.getMaxAnisotropy()
+    });
     this.gpuPipelineWarmupStats = { status: "idle", phases: [] };
     this.sceneDiagnosticsDirty = true;
     this.disposed = false;
@@ -576,12 +581,14 @@ export class TerrainRenderer {
     this.params = params;
     this.viewMode = viewMode;
     this.activeDetailBudgetPlan = detailBudgetPlan({ n: model.n, renderDetailQuality: params?.renderDetailQuality });
-    const pixelRatioCap = this.activeDetailBudgetPlan.quality === "exhaustive"
-      ? 3
-      : this.activeDetailBudgetPlan.quality === "ultra" ? 2.5 : 2;
-    const supersamplingFactor = this.activeDetailBudgetPlan.quality === "exhaustive"
-      ? 1.5
-      : this.activeDetailBudgetPlan.quality === "ultra" ? 1.2 : 1;
+    const pixelRatioCap = this.activeDetailBudgetPlan.quality === "closeup"
+      ? 4
+      : this.activeDetailBudgetPlan.quality === "exhaustive" ? 3
+        : this.activeDetailBudgetPlan.quality === "ultra" ? 2.5 : 2;
+    const supersamplingFactor = this.activeDetailBudgetPlan.quality === "closeup"
+      ? 2
+      : this.activeDetailBudgetPlan.quality === "exhaustive" ? 1.5
+        : this.activeDetailBudgetPlan.quality === "ultra" ? 1.2 : 1;
     const activePixelRatio = Math.min((window.devicePixelRatio || 1) * supersamplingFactor, pixelRatioCap);
     this.renderer.setPixelRatio(activePixelRatio);
     this.gpuStats = {
@@ -903,6 +910,19 @@ export class TerrainRenderer {
     this.controls.enabled=false;this.organismInspector.showReference(asset);return true;
   }
 
+  /**
+   * Show a model the catalogue built. The catalogue owns what it hands over — it builds a fresh geometry
+   * and material per view — so the inspector may dispose them when the next asset replaces them.
+   */
+  showInspectorAsset(asset) {
+    if (this.disposed || !asset?.geometry || !asset?.material) return false;
+    this.inspectionRequest = (this.inspectionRequest || 0) + 1;
+    if (!this.organismInspector) this.organismInspector = new OrganismInspector(this.renderer);
+    this.controls.enabled = false;
+    this.organismInspector.showAsset(asset);
+    return true;
+  }
+
   updateView(viewMode, dirtyBounds = null) {
     this.viewMode = viewMode;
     if (!this.model || !this.terrainTiles?.length) return;
@@ -1011,23 +1031,64 @@ export class TerrainRenderer {
     if (this.vegetation) this.vegetation.visible = visible;
   }
 
-  resetCamera() {
+  /**
+   * Frame the whole map, using the scenic reference's own viewing angle when one is active.
+   *
+   * `params` may be passed explicitly because a preset applied from the drawer reaches the renderer a
+   * moment after the rebuild resolves: reading `this.params` here framed every scenic reference with
+   * the previous selection's angle, one step behind the reader's choice.
+   */
+  resetCamera(params = this.params) {
     const sizeKm = modelSizeKm(this.model);
-    let focusY = terrainCameraFocusY(this.model, this.params);
+    let focusY = terrainCameraFocusY(this.model, params);
     const home = cameraHome(sizeKm, this.camera.aspect);
-    if (this.params?.scenicPreset === "grand_canyon" || this.params?.scenicPreset === "yosemite_valley") {
+    if (params?.scenicPreset === "grand_canyon" || params?.scenicPreset === "yosemite_valley") {
       home.x = sizeKm * 0.75;
-      home.y = sizeKm * (this.params.scenicPreset === "grand_canyon" ? 0.68 : 0.61);
+      home.y = sizeKm * (params.scenicPreset === "grand_canyon" ? 0.68 : 0.61);
       home.z = sizeKm * 0.58;
-    } else if (this.params?.scenicPreset === "guilin_lijiang") {
+    } else if (params?.scenicPreset === "guilin_lijiang") {
       home.y = sizeKm * 0.54;
       home.z = sizeKm * 0.75;
-    } else if (this.params?.scenicPreset === "mount_fuji") {
+    } else if (params?.scenicPreset === "mount_fuji") {
       home.x = sizeKm * 0.70;
       home.y = sizeKm * 0.28;
       home.z = sizeKm * 0.72;
       const lowSlopeFocusM = Math.max(600, Number(this.model?.stats?.minElevation ?? 550) + 750);
-      focusY = Math.min(focusY, lowSlopeFocusM * (Number(this.params.verticalScale) || 1) / 1000 + 0.08);
+      focusY = Math.min(focusY, lowSlopeFocusM * (Number(params.verticalScale) || 1) / 1000 + 0.08);
+    } else if (params?.scenicPreset === "zhangjiajie" || params?.scenicPreset === "wulingyuan_quartz_sandstone") {
+      // Oblique and close, so the columns are seen against each other rather than as a flat texture.
+      home.x = sizeKm * 0.62;
+      home.y = sizeKm * 0.40;
+      home.z = sizeKm * 0.74;
+    } else if (params?.scenicPreset === "namib_sossusvlei") {
+      // Looking along the dune trend, which is the only angle that shows the crests receding in line.
+      const duneAzimuth = (Number(params?.aeolianAlignmentDeg) || 235) * Math.PI / 180;
+      const distance = sizeKm * 0.95;
+      home.x = -Math.cos(duneAzimuth) * distance;
+      home.z = -Math.sin(duneAzimuth) * distance;
+      home.y = sizeKm * 0.22;
+    } else if (params?.geomorphologyPreset === "fjord_coast") {
+      const distance = sizeKm * Math.max(1, 1.2 / this.camera.aspect);
+      home.x = distance * 0.28;
+      home.y = distance * 0.85;
+      home.z = -distance * 0.92;
+      focusY = (Number(params.seaLevel) || 0) * (Number(params.verticalScale) || 1) / 1000;
+    } else if (params?.geomorphologyPreset === "evaporite_playa") {
+      // A flat basin needs altitude: from close to the ground an expanse of salt has no depth at all.
+      home.x = sizeKm * 0.42;
+      home.y = sizeKm * 1.05;
+      home.z = sizeKm * 0.72;
+    } else if (params?.scenicPreset === "monument_valley") {
+      home.x = sizeKm * 0.70;
+      home.y = sizeKm * 0.30;
+      home.z = sizeKm * 0.70;
+      const plainFocusM = Number(this.model?.stats?.minElevation ?? 1600) + 60;
+      focusY = Math.min(focusY, plainFocusM * (Number(params.verticalScale) || 1) / 1000 + 0.05);
+    } else if (params?.scenicPreset === "ha_long_bay") {
+      // Low over the water, which is the only way an island group reads as islands.
+      home.x = sizeKm * 0.50;
+      home.y = sizeKm * 0.16;
+      home.z = sizeKm * 0.86;
     }
     this.camera.position.set(home.x, home.y + focusY, home.z);
     this.controls.target.set(0, focusY, 0);
@@ -2494,7 +2555,9 @@ export class TerrainRenderer {
             for (const [key, rows] of Object.entries(buckets)) {
               for (let j = bucketStarts[key]; j < rows.length; j++) rows[j].y += lift;
             }
-            const foundation = new THREE.Mesh(site.geometry, new THREE.MeshStandardMaterial({ color: 0x85847b, roughness: 0.94 }));
+            // The bearing plane is poured concrete, so it takes the masonry finish rather than a flat fill.
+            const foundation = new THREE.Mesh(site.geometry, applyAssetSurfaceFinish(
+              new THREE.MeshStandardMaterial({ color: 0x85847b, roughness: 0.94 }), "masonry", { kind: "" }));
             foundation.name = "Terrain-fitted building foundation";
             foundation.receiveShadow = true;
             foundation.castShadow = true;
@@ -2566,7 +2629,9 @@ export class TerrainRenderer {
     addInstancedCylinder(this.infrastructureGroup, "楼顶天线", buckets.antennas, 0xd8ddd7, { radiusSegments: 6, roughness: 0.48, metalness: 0.12 });
     addInstancedBox(this.infrastructureGroup, "设施底板", buckets.slabs, 0x72736b, { roughness: 0.85, metalness: 0.02 });
     if (buckets.parkPlantings.length) {
-      const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide });
+      const material = applyAssetSurfaceFinish(
+        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide }),
+        "organic", { kind: "" });
       const profile = foliageDetailProfile(budgetPlan.quality);
       for (let variant = 0; variant < 3; variant++) {
         const transforms = buckets.parkPlantings.filter(tree => tree.variant === variant);
@@ -4459,7 +4524,7 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
   const verticalScale = Number(params?.verticalScale) || 1;
   const natural = viewMode === "landscape";
   const linearColor = new THREE.Color();
-  updateTerrainSurfaceMaterial(tile.mesh.material, params, viewMode);
+  updateTerrainSurfaceMaterial(tile.mesh.material, params, viewMode, undefined, model.terminalBasin?.elevationM);
   let vertex = 0;
   for (let ly = 0; ly <= tile.segY; ly += 1) {
     const gy = tile.y0 + ly;
@@ -7676,8 +7741,13 @@ function createProceduralAssetMaterial(kind, fallbackColor, options = {}, primit
   });
   material.userData.assetPipelineVersion = 3;
   material.userData.materialClass = profile.materialClass;
-  if (semanticAssetKind(kind) || /^[a-z]+(?:-[a-z]+)+$/.test(kind)) {
-    if (!["fractured-rock", "talus-cluster", "snow-drift"].includes(kind)) applyConstructionFinish(material, profile.materialClass, REBUILT_FACILITY_KINDS.includes(kind));
+  // Every class now carries a finish, including the vegetation, water and rock families an
+  // earlier construction-only pass skipped: a class without one renders as a flat coloured shell.
+  if (supportsAssetSurfaceFinish(kind)) {
+    applyAssetSurfaceFinish(material, profile.materialClass, {
+      kind,
+      authoredResponse: REBUILT_FACILITY_KINDS.includes(kind)
+    });
   }
   return material;
 }

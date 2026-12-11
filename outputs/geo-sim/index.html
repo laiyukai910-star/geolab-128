@@ -108,6 +108,7 @@
             </label>
             <label class="wide-field terrain-preset-strip">
               <span id="terrainPresetStatus">地貌：自定义地形</span>
+              <span id="terminalBasinStatus" hidden></span>
             </label>
             <label>
               网格
@@ -131,6 +132,7 @@
                 <option value="high">高精</option>
                 <option value="ultra" selected>研究级细节</option>
                 <option value="exhaustive">电影级全量细节</option>
+                <option value="closeup">特写级细节</option>
               </select>
             </label>
             <label>
@@ -785,10 +787,14 @@
               <option value="elevation">高程</option>
               <option value="climate">气候</option>
               <option value="precipitation">降水</option>
+              <option value="rainShadow">雨影效应</option>
               <option value="temperature">温度</option>
               <option value="flow">汇流</option>
+              <option value="streamOrder">河流级别</option>
               <option value="velocity">流速</option>
+              <option value="discharge">河道流量</option>
               <option value="shear">剪切应力</option>
+              <option value="streamPower">水流功率</option>
               <option value="sediment">输沙能力</option>
               <option value="erosion">侵蚀风险</option>
               <option value="deposition">淤积风险</option>
@@ -797,14 +803,18 @@
               <option value="drought">干旱胁迫</option>
               <option value="wildfire">野火风险</option>
               <option value="landslide">滑坡风险</option>
+              <option value="rootCohesion">根系黏聚力</option>
               <option value="timechange">时间植被变化</option>
               <option value="slope">坡度</option>
+              <option value="aspect">坡向</option>
               <option value="vegetation">植被覆盖</option>
               <option value="vegtype">植被功能型</option>
               <option value="biomass">植被碳储量</option>
               <option value="canopy">冠层高度</option>
+              <option value="canopyRoughness">冠层粗糙度长度</option>
               <option value="lai">叶面积指数</option>
               <option value="wind">局地风场</option>
+              <option value="windShelter">风遮蔽</option>
               <option value="evapotranspiration">实际蒸散</option>
               <option value="waterbalance">水量平衡</option>
               <option value="landcover">土地覆盖</option>
@@ -816,9 +826,14 @@
               <option value="undergroundRisk">地下工程风险</option>
               <option value="confidence">数据可信度</option>
               <option value="runoff">径流系数</option>
+              <option value="eventRunoff">事件径流系数</option>
               <option value="wetness">湿润指数</option>
               <option value="infiltration">入渗能力</option>
+              <option value="hydraulicConductivity">饱和导水率</option>
+              <option value="curveNumber">径流曲线数</option>
               <option value="soilwater">土壤水</option>
+              <option value="soilStorage">土壤蓄水变化</option>
+              <option value="groundwaterRecharge">地下水补给</option>
               <option value="rootdepth">根系深度</option>
               <option value="impervious">不透水面</option>
               <option value="curvature">曲率</option>
@@ -880,6 +895,25 @@
             <button id="leaveReferenceInspector" type="button">返回沙盘</button>
           </div>
           <p id="referenceAssetStatus" role="status" hidden></p>
+          <div class="field-grid compact-grid model-catalog-grid">
+            <label>
+              模型目录
+              <select id="catalogEntry"></select>
+            </label>
+            <label>
+              细节档
+              <select id="catalogQuality">
+                <option value="high">高</option>
+                <option value="ultra" selected>超高</option>
+                <option value="exhaustive">穷尽</option>
+                <option value="closeup">特写</option>
+              </select>
+            </label>
+          </div>
+          <div class="button-row">
+            <button id="inspectCatalogEntry" type="button">查看模型</button>
+          </div>
+          <p id="catalogStatus" role="status"></p>
           <div class="analysis-canvas-wrap">
             <canvas id="analysisCanvas" width="320" height="320"></canvas>
             <div id="infrastructureSelectionOverlay" class="infrastructure-selection-overlay" hidden></div>

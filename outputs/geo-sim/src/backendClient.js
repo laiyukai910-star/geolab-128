@@ -1,4 +1,5 @@
 // Generated from src-ts/backendClient.ts. Run npm run browser:build to regenerate.
+import { wireCellNamed } from "./wireLayers.js";
 const API_VERSION = "1.0";
 const DEFAULT_AUDIT_RESOLUTION = 96;
 const REQUEST_TIMEOUT_MS = 35e3;
@@ -165,10 +166,10 @@ function buildSubsurfaceInput(model, targetResolution, sampleSurface) {
     5e3
   );
   const aquiferThicknessM = bedrockDepthM.map(
-    (depth, index) => clamp(depth - soilDepthM[index], 0.1, 5e3)
+    (depth, index) => clamp(depth - wireCellNamed(soilDepthM, index, "Soil depth layer"), 0.1, 5e3)
   );
   const initialStorageFraction = aquiferThicknessM.map(
-    (thickness, index) => clamp(1 - Math.max(0, waterTableDepthM[index] - soilDepthM[index]) / Math.max(0.1, thickness), 0, 1)
+    (thickness, index) => clamp(1 - Math.max(0, wireCellNamed(waterTableDepthM, index, "Water table layer") - wireCellNamed(soilDepthM, index, "Soil depth layer")) / Math.max(0.1, thickness), 0, 1)
   );
   return {
     soilDepthM,

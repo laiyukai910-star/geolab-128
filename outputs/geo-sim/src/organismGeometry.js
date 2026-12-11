@@ -4,6 +4,7 @@ import { mergeGeometries } from "../vendor/three/addons/utils/BufferGeometryUtil
 import { ungulateAnatomy } from "./organismAnatomyUngulate.js";
 import { carnivoreAnatomy } from "./organismAnatomyCarnivore.js";
 import { humanAnatomy, bipedAnatomy, pachydermAnatomy, smallFaunaAnatomy, semiAquaticAnatomy } from "./organismAnatomyHumanoid.js";
+import { organismDetailChords } from "./assetDetail.js";
 
 // Aquatic anatomies have one morphotype each; the terrestrial entries select a morphotype through the
 // `variant` argument, so `ungulate` is three animals (deer, moose, zebra) rather than one quadruped.
@@ -532,7 +533,7 @@ function bat(detail) {
 export function createOrganismGeometry(kind,quality="ultra",variant=0) {
   if(!ORGANISM_KINDS.includes(kind))throw new Error(`Unknown organism anatomy: ${kind}`);
   if (BOTANICAL_KINDS.includes(kind)) return createBotanicalGeometry(kind, quality, variant);
-  const detail=quality==="exhaustive"?48:quality==="ultra"?32:18;
+  const detail=organismDetailChords(quality);
   let parts;
   if (kind === "ungulate") parts = ungulateAnatomy(detail,variant);
   else if (["canid","feline","bear"].includes(kind)) parts = carnivoreAnatomy(detail,kind==="canid"?0:kind==="feline"?1:2,{mane:kind==="feline" && variant===2});

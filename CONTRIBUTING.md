@@ -21,6 +21,16 @@ npm run start
 
 The Rust computation core and local API live in `engine`; the browser application lives in `outputs/geo-sim`; the Electron runtime and sidecar lifecycle live in `outputs/geo-sim-desktop`.
 
+## Language Level
+
+Three languages are in play, each with its own floor:
+
+- **Rust** — edition 2024, toolchain pinned in `rust-toolchain.toml` and matched by CI. Both crates and the wasm target build on the same toolchain.
+- **TypeScript** — `outputs/geo-sim/src-ts`, checked by `npm run typecheck`. It targets **ES2023** and enables `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` on top of `strict`. The typed layer is numeric and index-heavy, so an out-of-range read is its most likely failure: without those flags it yields `undefined`, which compares false against every bound and passes a validation loop. A read from any wire buffer, raster band or grid goes through `src-ts/wireLayers.ts`, which reports the cell instead.
+- **Application JavaScript** — `outputs/geo-sim/src` is plain ESM and is **not** type-checked; `checkJs` over it reports roughly 5,800 errors, so tightening it is a migration rather than a compiler setting. New computation and transport code belongs in `src-ts`, which is compiled to `src` by `npm run browser:build`.
+
+The modules under `src-ts` are bundled one-to-one into `src/<name>.js` by an explicit list in `outputs/geo-sim-desktop/build-local.mjs`. Adding a typed module means adding it to that list, and the emitted file is committed, so a change to a `.ts` file without a rebuild shows up as a stale `.js` in review.
+
 ## Pull Requests
 
 1. Create a focused branch from `main`.

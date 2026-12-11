@@ -89,7 +89,9 @@ export function aquaticContext(model: AquaticModel, params: AquaticParams = {}):
   if (segments.length > model.n * model.n) throw new RangeError("Too many river segments for the water grid");
   const riverNodes = new Uint32Array(segments.length * 2);
   for (let i = 0; i < segments.length; i++) {
-    const { from, to } = segments[i];
+    const segment = segments[i];
+    if (!segment) throw new RangeError("River segment list is shorter than its own length");
+    const { from, to } = segment;
     for (const index of [from, to]) {
       if (!Number.isInteger(index) || index < 0 || index >= model.height.length) {
         throw new RangeError("River endpoint is outside the water grid");
@@ -131,12 +133,19 @@ export function classifyWaterCellsFallback(input: WaterConnectivityInput): Uint8
     if (!Number.isFinite(value)) throw new RangeError("Water elevations must be finite");
   }
   const flags = new Uint8Array(count);
-  for (const index of riverNodes) flags[index] |= WATER_RIVER;
+  for (const index of riverNodes) {
+    const current = flags[index];
+    if (current === undefined) throw new RangeError("River endpoint is outside the water grid");
+    flags[index] = current | WATER_RIVER;
+  }
   const queue = new Uint32Array(count);
   let head = 0, tail = 0;
   const visit = (index: number) => {
-    if (!(flags[index] & WATER_MARINE) && elevation[index] < seaLevel) {
-      flags[index] |= WATER_MARINE;
+    const flag = flags[index];
+    const ground = elevation[index];
+    if (flag === undefined || ground === undefined) throw new RangeError("Water grid is shorter than its extent");
+    if (!(flag & WATER_MARINE) && ground < seaLevel) {
+      flags[index] = flag | WATER_MARINE;
       queue[tail++] = index;
     }
   };
@@ -150,7 +159,9 @@ export function classifyWaterCellsFallback(input: WaterConnectivityInput): Uint8
   }
   // Four-connected inundation intentionally excludes diagonal-only links and closed depressions.
   while (head < tail) {
-    const index = queue[head++], x = index % width;
+    const index = queue[head++];
+    if (index === undefined) throw new RangeError("Water queue is shorter than its own extent");
+    const x = index % width;
     if (x) visit(index - 1);
     if (x < width - 1) visit(index + 1);
     if (index >= width) visit(index - width);
@@ -161,8 +172,11 @@ export function classifyWaterCellsFallback(input: WaterConnectivityInput): Uint8
 
 export function aquaticSite(model: AquaticModel, context: AquaticContext, index: number): AquaticSite | null {
   if (!Number.isInteger(index) || index < 0 || index >= context.flags.length) return null;
-  const bed = model.height[index], isSea = (context.flags[index] & WATER_MARINE) !== 0;
-  const river = (context.flags[index] & WATER_RIVER) !== 0 && bed > context.seaLevel;
+  const bed = model.height[index];
+  const flag = context.flags[index];
+  if (bed === undefined || flag === undefined || !Number.isFinite(bed)) return null;
+  const isSea = (flag & WATER_MARINE) !== 0;
+  const river = (flag & WATER_RIVER) !== 0 && bed > context.seaLevel;
   if (!isSea && !river) return null;
   const depthM = isSea ? context.seaLevel - bed : Number(model.hydraulics?.channelDepthM?.[index] ?? 0);
   const widthM = isSea ? model.cellSizeKm * 1000 : Number(model.hydraulics?.channelWidthM?.[index] ?? 0);

@@ -4,6 +4,7 @@ import { createOrganismGeometry, createOrganismMaterial } from "./organismGeomet
 import { createBotanicalGeometry, createBotanicalMaterial, speciesBotanicalKind } from "./botanicalModels.js";
 import { SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { wildlifeMorphotypeIndex } from "./wildlifeMorphotypes.js";
+import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
 
 export class OrganismInspector {
   constructor(renderer) {
@@ -42,8 +43,16 @@ export class OrganismInspector {
   }
   showReference(asset) {
     const material=asset.material.clone();material.clippingPlanes=null;
+    // A plain clone does not carry onBeforeCompile, so the finish has to be reapplied or the reference
+    // would be shown without the mineral surface the sandbox draws it with.
+    applyAssetSurfaceFinish(material,"mineral",{kind:"fractured-rock",bounds:asset.geometry.boundingBox});
     this.setMesh(new THREE.Mesh(asset.geometry.clone(),material));
     globalThis.__geoLabSpecimenStats={kind:"rock-09-reference",triangles:this.mesh.geometry.index.count/3,source:asset.source,license:"CC0-1.0"};
+  }
+  /** Show an asset the model catalogue built, with the statistics that describe it. */
+  showAsset(asset) {
+    this.setMesh(new THREE.Mesh(asset.geometry, asset.material));
+    globalThis.__geoLabSpecimenStats = asset.stats;
   }
   setMesh(mesh) {
     this.mesh?.geometry.dispose();this.mesh?.material.dispose();if(this.mesh)this.scene.remove(this.mesh);

@@ -45,6 +45,9 @@ assert.ok(Number.isNaN(partialModel.externalResampled.bathymetryDepth[n * n - 1]
 assert.equal(getCell(partialModel, n - 1, n - 1).observedBathymetryDepthM, null);
 
 const dryDem = readLayerObject(raster(Array(n * n).fill(200)), "dem", "land-dem.json");
+const importedPlaya = buildModel({ ...params, geomorphologyPreset: "evaporite_playa", externalLayers: dryDem });
+assert.equal(importedPlaya.terminalBasin, null, "a synthetic preset must not assign a terminal to an observed DEM");
+assert.ok(importedPlaya.height.every(value => value === 200));
 const dryLayers = mergeLayerBundle(mergeLayerBundle(mergeLayerBundle({}, dryDem), bathymetry), groundwater);
 const dry = buildModel({ ...params, externalLayers: dryLayers });
 assert.ok(Math.abs(dry.height[0] - 200) < 1e-4, "dry DEM must take precedence over overlapping bathymetry");

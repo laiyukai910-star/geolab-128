@@ -1,13 +1,14 @@
 import * as THREE from "three";
 import { sampleTerrainHeight } from "./terrainVolume.js";
 import { buildRiverNetwork } from "./riverNetwork.js";
+import { detailAt, RIVER_COLUMN_LADDER, RIVER_SUBDIVISION_LADDER } from "./assetDetail.js";
 
 export function buildRiverGeometry(model,params) {
   const network=buildRiverNetwork(model),positions=[],colors=[],indices=[],flow=[],directions=[],metrics=[],coverage=[];
   const sea=Number(params.seaLevel)||0,vertical=Number(params.verticalScale)||1;
   const quality=params.renderDetailQuality;
-  const subdivisions=quality==="exhaustive"?12:quality==="high"?4:8;
-  const columns=quality==="exhaustive"?13:quality==="high"?5:9;
+  const subdivisions=detailAt(RIVER_SUBDIVISION_LADDER,quality);
+  const columns=detailAt(RIVER_COLUMN_LADDER,quality);
   const hydraulic=(field,id,fallback)=>Number.isFinite(field?.[id])&&field[id]>=0?field[id]:fallback;
   const point=id=>new THREE.Vector3((id%model.n)/(model.n-1)*model.sizeKm-model.sizeKm/2,0,Math.floor(id/model.n)/(model.n-1)*model.sizeKm-model.sizeKm/2);
   const riverineKarst=params.scenicPreset==="guilin_lijiang";

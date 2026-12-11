@@ -236,6 +236,31 @@ export const TERRAIN_STRUCTURE_RANGES = Object.freeze({ jointSpacingM: JOINT_SPA
 // uploaded normalized, so they are compared as fractions of 255 in terrainSurfaceMaterial.js.
 export const MATERIAL_CLASS_CODE = Object.freeze({ unclassified: 64, unconsolidated: 191, rock: 255 });
 
+/*
+ * Surface palettes for the dedicated scenic references.
+ *
+ * A reference rebuilt by its own height model also carries its own ground tones, because the climate
+ * tint cannot know that a salt flat is white, that dune sand is iron-red, or that a sandstone pillar
+ * is pale grey rather than the default khaki. `pan` applies below `panBelowM`, which is how a salt
+ * crust or a clay pan is kept distinct from the sand or rock around it.
+ */
+const SCENIC_SURFACE_PALETTES = Object.freeze({
+  zhangjiajie: { soil: [150, 132, 104], mineral: [188, 180, 164], plant: [48, 96, 58] },
+  wulingyuan_quartz_sandstone: { soil: [152, 134, 106], mineral: [190, 182, 166], plant: [50, 99, 60] },
+  // Drowned karst: pale limestone cliffs carrying a dense tropical cover on their summits.
+  ha_long_bay: { soil: [150, 147, 126], mineral: [172, 178, 162], plant: [42, 104, 66] },
+  namib_sossusvlei: {
+    soil: [190, 148, 98], mineral: [206, 160, 106], plant: [98, 106, 64],
+    pan: [216, 211, 198], panBelowM: 660
+  },
+  salar_de_uyuni: {
+    soil: [172, 146, 118], mineral: [156, 143, 130], plant: [134, 127, 91]
+  },
+  iceland_fjord: { soil: [104, 109, 101], mineral: [98, 107, 114], plant: [74, 102, 66] },
+  geirangerfjord: { soil: [117, 128, 114], mineral: [151, 155, 154], plant: [56, 93, 59] },
+  monument_valley: { soil: [178, 144, 110], mineral: [180, 118, 86], plant: [104, 110, 68] }
+});
+
 export function naturalTerrainColor(model, params, index, weights = null, lithologyTable = SUBSURFACE_LITHOLOGY, prepared = null) {
   if (model.height[index] <= (Number(params?.seaLevel) || 0)) return [142, 151, 132];
   const geomorphology = prepared || surfaceGeomorphology(model, params, index, { lithologyTable });
@@ -243,8 +268,9 @@ export function naturalTerrainColor(model, params, index, weights = null, lithol
   const scenic = params?.scenicPreset;
   const canyonReference = scenic === "grand_canyon";
   const canyonBed = canyonReference ? canyonBedColor(model.height[index]) : null;
+  const scenicPalette = SCENIC_SURFACE_PALETTES[scenic] || null;
   const dedicatedScenic = canyonReference || scenic === "yosemite_valley" ||
-    scenic === "guilin_lijiang" || scenic === "mount_fuji";
+    scenic === "guilin_lijiang" || scenic === "mount_fuji" || Boolean(scenicPalette);
   let soil = [139, 121, 93];
   let mineral = [147, 151, 146];
   let plant = [65, 108, 54];
@@ -265,6 +291,10 @@ export function naturalTerrainColor(model, params, index, weights = null, lithol
     soil = [117 - upper * 27, 111 - upper * 21, 101 - upper * 13];
     mineral = [135 - upper * 44, 137 - upper * 39, 132 - upper * 31];
     plant = [54, 91, 61];
+  } else if (scenicPalette) {
+    soil = scenicPalette.soil;
+    mineral = scenicPalette.mineral;
+    plant = scenicPalette.plant;
   } else {
     const rain = model.precipitation?.[index];
     const temperature = model.temperature?.[index];
@@ -287,6 +317,12 @@ export function naturalTerrainColor(model, params, index, weights = null, lithol
       + mineral[channel] * rock + plant[channel] * vegetation;
     return (natural * (1 - sealed) + 136 * sealed) * (1 - wet * 0.18);
   });
+  if (model.terminalBasin) {
+    const heightAbovePan = model.height[index] - model.terminalBasin.elevationM;
+    const crust = (1 - smooth(3, 18, heightAbovePan)) * (1 - smooth(0.6, 4, model.slope?.[index] ?? 0));
+    const salt = [236, 233, 223];
+    return surfaceColor.map((value, channel) => value * (1 - crust) + salt[channel] * crust);
+  }
   if (scenic === "guilin_lijiang" && model.hydraulics?.channelMask?.[index]) {
     const streamTone = [50, 116, 129];
     return surfaceColor.map((value, channel) => value * 0.42 + streamTone[channel] * 0.58);

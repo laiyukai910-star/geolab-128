@@ -1,3 +1,5 @@
+import { parameterLayerColor, parameterLayerLegend, PARAMETER_LAYERS } from "./parameterLayers.js";
+import { LEGACY_LAYER_KEYS } from "./layerKeys.js";
 import { naturalTerrainColor } from "./terrainAppearance.js";
 import { SUBSURFACE_LITHOLOGY as LITHOLOGY_REFERENCE } from "./lithologyTable.js";
 import { solveRectangularNormalDepth } from "./channelHydraulics.js";
@@ -946,22 +948,27 @@ export const GEOMORPHOLOGY_PRESETS = Object.freeze([
   { id: "hoodoos_amphitheater", labelZh: "寒冻石林圆形剧场", referenceLandformZh: "薄层灰岩/泥灰岩石林、冻融崩解、圆形剧场沟谷", seedOffset: 13591, params: { relief: 1480, ridgeWeight: 0.54, tectonics: 0.46, microRelief: 36, humidity: 0.52, erosionStrength: 0.82, riverThreshold: 68, baseTemperature: 7.2 } },
   { id: "limestone_sea_stacks", labelZh: "石灰岩海蚀柱海岸", referenceLandformZh: "海蚀崖、浪蚀平台、离岸海蚀柱、天然拱残迹", seedOffset: 14207, params: { relief: 1280, ridgeWeight: 0.5, tectonics: 0.52, microRelief: 22, seaLevel: 210, humidity: 1.02, riverThreshold: 82, baseTemperature: 12.4 } },
   { id: "quartz_sandstone_pillars", labelZh: "石英砂岩峰林", referenceLandformZh: "石英砂岩柱峰、垂直节理、帽岩保护、峡谷切割", seedOffset: 14717, params: { relief: 2320, ridgeWeight: 0.86, tectonics: 0.72, microRelief: 38, humidity: 1.06, permeability: 0.42, riverThreshold: 58, baseTemperature: 13.8 } },
-  { id: "evaporite_playa", labelZh: "蒸发盐沼盆地", referenceLandformZh: "低坡闭流盆地、盐壳、季节性镜面浅水", seedOffset: 12853, params: { relief: 420, ridgeWeight: 0.18, tectonics: 0.24, microRelief: 8, seaLevel: 34, humidity: 0.24, windSpeed: 14, riverThreshold: 116, permeability: 0.2, baseTemperature: 18.8 } }
+  { id: "evaporite_playa", labelZh: "蒸发盐沼盆地", referenceLandformZh: "闭流盆地、山麓冲积扇、干盐壳", seedOffset: 12853, params: { relief: 420, ridgeWeight: 0.18, tectonics: 0.24, microRelief: 8, seaLevel: 34, humidity: 0.24, windSpeed: 14, riverThreshold: 116, permeability: 0.2, baseTemperature: 18.8, precipitationScale: 0.35 } }
 ]);
+
+// The prevailing wind that aligns the Namib dune field. The preset reports it as its aeolian
+// alignment and the generator draws the crests from the same number.
+const NAMIB_DUNE_AZIMUTH_DEG = 235;
 
 export const SCENIC_REPRODUCTION_PRESETS = Object.freeze([
   { id: "none", labelZh: "\u4e0d\u590d\u73b0\u666f\u533a", geomorphologyPreset: "custom", referenceLandformZh: "\u7528\u6237\u624b\u52a8\u53c2\u6570", reconstructionNotesZh: [], seedOffset: 0, params: {} },
   {
     id: "zhangjiajie",
-    labelZh: "\u5f20\u5bb6\u754c / 寮犲鐣?",
-    geomorphologyPreset: "karst_towers",
-    referenceLandformZh: "\u7802\u5ca9\u77f3\u67f1 / 鐭虫煴\u3001\u5cf0\u6797\u3001\u5d16\u58c1\u72ed\u8c37",
+    labelZh: "张家界/武陵源",
+    geomorphologyPreset: "quartz_sandstone_pillars",
+    referenceLandformZh: "石英砂岩柱、峰林、崖壁峡谷",
     reconstructionNotesZh: [
-      "\u4ee5\u7a84\u5cf0\u4e1b\u548c\u6df1\u5207\u8c37\u5730\u8fd1\u4f3c\u5f20\u5bb6\u754c\u7802\u5ca9\u5cf0\u6797\u7684\u89c6\u89c9\u7ed3\u6784",
-      "\u589e\u5f3a\u5c40\u90e8\u7c97\u7cd9\u5ea6\u4e0e\u5d16\u58c1\u5761\u5ea6\uff0c\u4fdd\u7559\u6cb3\u7f51\u4e0b\u5207\u7684\u6c34\u6587\u903b\u8f91"
+      "以同一台面被节理切割出的密集石柱近似武陵源峰林：柱顶共享一层台面，柱间为狭窄深谷",
+      "张家界与武陵源指向同一片岩体，两者共用生成器，仅按景区范围调整柱密度",
+      "年降水量按武陵源湿润亚热带背景标定（约 1800 mm），植被覆盖率不做削减"
     ],
     seedOffset: 30031,
-    params: { relief: 2225, ridgeWeight: 0.86, tectonics: 0.7, microRelief: 36, permeability: 0.48, riverThreshold: 58 }
+    params: { relief: 2225, ridgeWeight: 0.86, tectonics: 0.7, microRelief: 36, permeability: 0.48, riverThreshold: 58, precipitationScale: 0.62, vegetationCoverScale: 1 }
   },
   { id: "grand_canyon", labelZh: "\u5927\u5ce1\u8c37", geomorphologyPreset: "canyon_plateau", referenceLandformZh: "\u5c42\u72b6\u53f0\u5730\u4e0e\u6df1\u5207\u4e3b\u8c37", reconstructionNotesZh: ["\u7528\u5f2f\u66f2\u4e3b\u5ce1\u8c37\u548c\u591a\u7ea7\u9636\u5730\u8868\u8fbe\u53f0\u5730\u5207\u5272\u5730\u8c8c"], seedOffset: 31039, params: { relief: 2500, ridgeWeight: 0.7, tectonics: 0.78, microRelief: 26, seaLevel: 0, latitude: 36, baseTemperature: 24, humidity: 0.25, precipitationScale: 0.5, vegetationCoverScale: 0.5, riverThreshold: 52 } },
   { id: "guilin_lijiang", labelZh: "\u6842\u6797\u6f13\u6c5f", geomorphologyPreset: "karst_towers", referenceLandformZh: "\u5580\u65af\u7279\u5b64\u5cf0\u3001\u6c5f\u6d41\u5e73\u539f", reconstructionNotesZh: ["\u964d\u4f4e\u6574\u4f53\u8d77\u4f0f\u3001\u5f3a\u5316\u4f4e\u5730\u6cb3\u8c37\u4e0e\u5b64\u5cf0\u7684\u5bf9\u6bd4"], seedOffset: 32041, params: { relief: 900, ridgeWeight: 0.78, tectonics: 0.52, microRelief: 26, seaLevel: 0, latitude: 25, baseTemperature: 24, humidity: 1.12, precipitationScale: 0.9, permeability: 0.52, riverThreshold: 44 } },
@@ -969,9 +976,9 @@ export const SCENIC_REPRODUCTION_PRESETS = Object.freeze([
   { id: "huangshan", labelZh: "\u9ec4\u5c71", geomorphologyPreset: "alpine_glacier", referenceLandformZh: "\u82b1\u5c97\u5ca9\u5cf0\u4e1b\u3001\u9661\u58c1\u3001\u72ed\u810a", reconstructionNotesZh: ["\u5f3a\u5316\u5cf0\u4e1b\u3001\u5c71\u810a\u548c\u5d16\u58c1\u7684\u8d77\u4f0f\uff0c\u9002\u5408\u590d\u73b0\u5c71\u5730\u666f\u89c2"], seedOffset: 34057, params: { relief: 2150, ridgeWeight: 0.84, tectonics: 0.75, microRelief: 34, humidity: 1.04 } },
   { id: "zhangye_danxia", labelZh: "\u5f20\u6396\u4e39\u971e", geomorphologyPreset: "danxia_mesa", referenceLandformZh: "\u5f69\u8272\u7802\u5ca9\u4e18\u9675\u3001\u53f0\u5730\u3001\u5207\u6c9f", reconstructionNotesZh: ["\u4ee5\u9636\u68af\u5f0f\u53f0\u5730\u548c\u7eb5\u5411\u6c9f\u8c37\u8868\u8fbe\u4e39\u971e\u8d77\u4f0f"], seedOffset: 35059, params: { relief: 1725, ridgeWeight: 0.64, tectonics: 0.62, microRelief: 26, humidity: 0.62 } },
   { id: "iceland_fjord", labelZh: "\u51b0\u5c9b\u5ce1\u6e7e", geomorphologyPreset: "fjord_coast", referenceLandformZh: "\u51b0\u8680\u6d77\u5cb8\u3001\u5ce1\u6e7e\u3001\u706b\u5c71\u9ad8\u5730", reconstructionNotesZh: ["\u540c\u65f6\u4fdd\u7559\u6d77\u9762\u4fb5\u5165\u548c\u9ad8\u5730\u5ce1\u6e7e\u5d16\u58c1"], seedOffset: 36067, params: { relief: 2550, ridgeWeight: 0.72, tectonics: 0.82, microRelief: 28, seaLevel: 230, baseTemperature: 6.5 } },
-  { id: "ha_long_bay", labelZh: "下龙湾", geomorphologyPreset: "karst_towers", referenceLandformZh: "海侵喀斯特塔峰、溶蚀洼地、岛峰群", reconstructionNotesZh: ["以较高海面和高溶蚀度表达被淹没的峰林与岛峰"], seedOffset: 37069, params: { relief: 1250, ridgeWeight: 0.82, tectonics: 0.5, microRelief: 24, seaLevel: 210, humidity: 1.18, permeability: 0.56, riverThreshold: 50 } },
-  { id: "monument_valley", labelZh: "纪念碑谷", geomorphologyPreset: "canyon_plateau", referenceLandformZh: "水平层状砂岩孤峰、台地、干旱峡谷", reconstructionNotesZh: ["强化层状台地与孤立岩塔，降低湿度并保留稀疏河沟切割"], seedOffset: 38071, params: { relief: 1850, ridgeWeight: 0.58, tectonics: 0.52, microRelief: 22, humidity: 0.46, riverThreshold: 66 } },
-  { id: "namib_sossusvlei", labelZh: "纳米布索苏斯盐沼", geomorphologyPreset: "desert_dune", referenceLandformZh: "高大纵向沙丘、干盐沼、风成沙脊", reconstructionNotesZh: ["用高风速、低湿度和长波沙脊表达大型沙丘场"], seedOffset: 39079, params: { relief: 1280, ridgeWeight: 0.3, tectonics: 0.18, microRelief: 46, humidity: 0.24, windSpeed: 22, windDirection: 235, riverThreshold: 120 } },
+  { id: "ha_long_bay", labelZh: "下龙湾", geomorphologyPreset: "karst_towers", referenceLandformZh: "海侵喀斯特塔峰、溶蚀洼地、岛峰群", reconstructionNotesZh: ["以较高海面和高溶蚀度表达被淹没的峰林与岛峰"], seedOffset: 37069, params: { relief: 1250, ridgeWeight: 0.82, tectonics: 0.5, microRelief: 24, seaLevel: 210, humidity: 0.9, permeability: 0.56, riverThreshold: 50, precipitationScale: 0.25, vegetationCoverScale: 1 } },
+  { id: "monument_valley", labelZh: "纪念碑谷", geomorphologyPreset: "canyon_plateau", referenceLandformZh: "水平层状砂岩孤峰、台地、干旱峡谷", reconstructionNotesZh: ["强化层状台地与孤立岩塔，降低湿度并保留稀疏河沟切割", "降水控制已取模型下限 0.25，用于表达高原荒漠背景；孤峰形态来自专属生成器而非通用台地参数"], seedOffset: 38071, params: { relief: 1850, ridgeWeight: 0.58, tectonics: 0.52, microRelief: 22, humidity: 0.46, riverThreshold: 66, precipitationScale: 0.25, vegetationCoverScale: 0.12 } },
+  { id: "namib_sossusvlei", labelZh: "纳米布索苏斯盐沼", geomorphologyPreset: "desert_dune", referenceLandformZh: "高大纵向沙丘、干盐沼、风成沙脊", reconstructionNotesZh: ["用高风速、低湿度和长波沙脊表达大型沙丘场", "区域气候模型的降水控制下限为参考值的 0.25，因此本区的年降水量高于索苏斯盐沼实际的 15–25 mm；雾带补水未建模"], seedOffset: 39079, params: { relief: 1280, ridgeWeight: 0.3, tectonics: 0.18, microRelief: 46, humidity: 0.24, windSpeed: 22, windDirection: NAMIB_DUNE_AZIMUTH_DEG, aeolianAlignmentDeg: NAMIB_DUNE_AZIMUTH_DEG, riverThreshold: 120, precipitationScale: 0.25, vegetationCoverScale: 0.08 } },
   { id: "mount_fuji", labelZh: "富士山", geomorphologyPreset: "volcanic_island", referenceLandformZh: "近圆锥火山、放射状沟谷、火山麓扇", reconstructionNotesZh: ["增强中心火山锥和放射状排水，保留山麓缓坡"], seedOffset: 40087, params: { relief: 3150, ridgeWeight: 0.5, tectonics: 0.88, microRelief: 18, seaLevel: 0, latitude: 35, baseTemperature: 19, humidity: 0.9, precipitationScale: 0.85, riverThreshold: 68 } },
   { id: "antelope_canyon", labelZh: "羚羊峡谷", geomorphologyPreset: "canyon_plateau", referenceLandformZh: "狭缝峡谷、层状砂岩、短历时暴洪切割", reconstructionNotesZh: ["提高主槽下切和窄谷权重，近似狭缝峡谷横剖面"], seedOffset: 41093, params: { relief: 1420, ridgeWeight: 0.62, tectonics: 0.48, microRelief: 18, humidity: 0.38, riverThreshold: 42 } }
   ,
@@ -1039,22 +1046,22 @@ export const SCENIC_REPRODUCTION_PRESETS = Object.freeze([
     id: "salar_de_uyuni",
     labelZh: "乌尤尼盐沼",
     geomorphologyPreset: "evaporite_playa",
-    referenceLandformZh: "高原闭流盆地、蒸发盐壳、雨季镜面浅水",
+    referenceLandformZh: "高原闭流盆地、蒸发盐壳、山麓冲积扇",
     reconstructionNotesZh: [
-      "以极低起伏、闭流盆地和高蒸发低湿度表达盐壳形成条件",
-      "将季节性浅水镜面作为水文-蒸发信号，而不是永久深湖或海湾"
+      "盆底保留闭流终点，分别统计流入盐沼与流出地图的水量",
+      "以干盐壳呈现盆底；季节性积水深度和盐度尚未演算"
     ],
     seedOffset: 47149,
-    params: { relief: 360, ridgeWeight: 0.16, tectonics: 0.22, microRelief: 6, seaLevel: 28, humidity: 0.2, windSpeed: 15, riverThreshold: 128, permeability: 0.18, baseTemperature: 19.5 }
+    params: { relief: 360, ridgeWeight: 0.16, tectonics: 0.22, microRelief: 6, seaLevel: 28, humidity: 0.2, windSpeed: 15, riverThreshold: 128, permeability: 0.18, baseTemperature: 19.5, precipitationScale: 0.25, vegetationCoverScale: 0.02 }
   },
   {
     id: "geirangerfjord",
     labelZh: "盖朗厄尔峡湾",
     geomorphologyPreset: "fjord_coast",
-    referenceLandformZh: "深切冰蚀峡湾、悬谷瀑布、陡峭片麻岩崖壁",
+    referenceLandformZh: "深切冰蚀峡湾、海槛、悬谷与陡峭崖壁",
     reconstructionNotesZh: [
-      "强化主峡湾槽、悬谷落差和沿崖水线，表达冰蚀后海侵峡湾的瀑布系统",
-      "保留高海面、低温和强地形起伏信号，避免把峡湾简化为普通河谷"
+      "以狭窄弯曲的主槽、浅海槛和深内盆表达冰蚀峡湾地形",
+      "支谷高于主槽；海底深度为程序化示例值"
     ],
     seedOffset: 48157,
     params: { relief: 2720, ridgeWeight: 0.74, tectonics: 0.78, microRelief: 26, seaLevel: 245, humidity: 1.16, riverThreshold: 54, baseTemperature: 5.8 }
@@ -1090,10 +1097,11 @@ export const SCENIC_REPRODUCTION_PRESETS = Object.freeze([
     referenceLandformZh: "石英砂岩柱峰、垂直节理、帽岩保护、深切峡谷",
     reconstructionNotesZh: [
       "把武陵源/张家界型石英砂岩峰林从喀斯特塔峰中拆分为独立砂岩节理模型",
-      "以节理控制、帽岩保护和湿润峡谷切割共同约束柱峰密度与形态"
+      "以节理控制、帽岩保护和湿润峡谷切割共同约束柱峰密度与形态",
+      "与张家界 preset 共用同一生成器：两者是同一片石英砂岩岩体，仅柱密度按景区范围不同"
     ],
     seedOffset: 51187,
-    params: { relief: 2380, ridgeWeight: 0.88, tectonics: 0.74, microRelief: 40, humidity: 1.12, permeability: 0.44, riverThreshold: 56, baseTemperature: 13.4 }
+    params: { relief: 2380, ridgeWeight: 0.88, tectonics: 0.74, microRelief: 40, humidity: 1.12, permeability: 0.44, riverThreshold: 56, baseTemperature: 13.4, precipitationScale: 0.78, vegetationCoverScale: 1 }
   }
 ]);
 
@@ -1386,9 +1394,9 @@ const TERRAIN_DISPLAY_TEXT_OVERRIDES = Object.freeze({
   geomorphology: {
     karst_towers: { referenceLandformZh: "石柱/石林、峰丛、溶蚀洼地" }
   },
-  scenic: {
-    zhangjiajie: { labelZh: "张家界/武陵源", referenceLandformZh: "砂岩石柱、峰林、崖壁狭谷" }
-  }
+  // Scenic labels live on the presets themselves; an override here would be a second source of truth
+  // for text a reader can already see in the preset list.
+  scenic: {}
 });
 
 export const TERRAIN_PRESET_MATERIALS = Object.freeze({
@@ -1670,8 +1678,8 @@ export const TERRAIN_PRESET_MATERIALS = Object.freeze({
     ]
   },
   evaporite_playa: {
-    labelZh: "盐壳镜面浅水盆地",
-    materialClass: "evaporite-salt-pan-mirror",
+    labelZh: "蒸发盐壳盆地",
+    materialClass: "evaporite-salt-pan",
     blend: 0.62,
     bandFrequency: 4,
     stops: [
@@ -2178,7 +2186,8 @@ export function runModel(model, params) {
   model.windDirection = climate.windDirection;
   model.windExposure = climate.windExposure;
   model.surface = computeSurfaceLayers(model, params, climate);
-  model.filledHeight = priorityFlood(model.height, model.n, params.seaLevel);
+  model.terminalBasin = resolvePlayaTerminal(model, params);
+  model.filledHeight = priorityFlood(model.height, model.n, params.seaLevel, model.terminalBasin?.index);
   const flow = computeFlow(model.filledHeight, model.height, model.n, model.cellSizeKm, params.seaLevel);
   model.receiver = flow.receiver;
   model.receiverDistance = flow.receiverDistance;
@@ -2514,6 +2523,97 @@ export function getCell(model, x, y) {
       : null
   };
 }
+
+// Aspect is an angle, so it is coloured as a hue wheel: north meets itself from both sides and no
+// direction is privileged by the palette. Exported because the layer's key draws the same wheel.
+export function aspectColor(degrees) {
+  const hue = ((((Number(degrees) || 0) % 360) + 360) % 360) / 360;
+  const saturation = 0.58;
+  const lightness = 0.54;
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation;
+  const second = chroma * (1 - Math.abs(((hue * 6) % 2) - 1));
+  const offset = lightness - chroma / 2;
+  const sector = Math.floor(hue * 6) % 6;
+  const rgb = [[chroma, second, 0], [second, chroma, 0], [0, chroma, second],
+    [0, second, chroma], [second, 0, chroma], [chroma, 0, second]][sector];
+  return rgb.map(channel => Math.round((channel + offset) * 255));
+}
+
+const STREAM_ORDER_COLORS = Object.freeze([
+  [92, 100, 96], [124, 176, 196], [86, 146, 188], [58, 110, 168], [44, 78, 140], [34, 56, 110]
+]);
+
+/*
+ * How to read a layer's colours.
+ *
+ * A coloured map that cannot be decoded is decoration, so every parameter layer added here carries the
+ * ramp, classes or wheel it was drawn with, and the workspace draws that key over the analysis view.
+ * The entries are the same numbers the colour function uses, which is the point: one table, two uses.
+ */
+
+/*
+ * Every catalogued parameter layer's key, derived from the same table its colours come from. The
+ * hand-written entries above cover the layers that predate the catalogue; these are appended so a
+ * layer added as one row in parameterLayers.js is readable without a second edit here.
+ */
+const CATALOGUED_LEGENDS = Object.freeze(Object.fromEntries(
+  PARAMETER_LAYERS.map(entry => [entry.id, parameterLayerLegend(entry.id)]).filter(([, legend]) => legend)
+));
+
+export const LAYER_LEGENDS = Object.freeze({
+  // Keys for the pre-catalogue colour modes are extracted from `colorForValue` itself
+  // by work/gen-layer-keys.mjs, so each one states the ramp the map actually draws.
+  ...LEGACY_LAYER_KEYS,
+  aspect: { titleZh: "坡向", unitZh: "°", kind: "wheel", colors: [] },
+  discharge: {
+    titleZh: "河道流量", unitZh: "m³/s", kind: "ramp", min: 1000, max: 100000000, scale: "log",
+    colors: [[62, 74, 92], [88, 168, 196], [232, 246, 250]]
+  },
+  streamOrder: { titleZh: "河流级别", unitZh: "级", kind: "classes", colors: STREAM_ORDER_COLORS, labels: ["无河道", "1", "2", "3", "4", "5"] },
+  streamPower: {
+    // The colour function ramps over 10^0.3 to 10^3, so the key states the same two numbers rather than
+    // a rounder pair nobody draws.
+    titleZh: "水流功率", unitZh: "W/m²", kind: "ramp", min: 2, max: 1000, scale: "log", background: [96, 104, 100],
+    colors: [[70, 96, 128], [104, 158, 176], [214, 200, 128], [232, 128, 92]]
+  },
+  eventRunoff: {
+    titleZh: "事件径流系数", unitZh: "—", kind: "ramp", min: 0, max: 0.5, scale: "linear",
+    colors: [[222, 233, 220], [156, 198, 158], [90, 156, 154], [58, 106, 158], [42, 62, 122]]
+  },
+  curveNumber: {
+    titleZh: "径流曲线数", unitZh: "CN", kind: "ramp", min: 40, max: 90, scale: "linear",
+    colors: [[216, 226, 205], [172, 204, 150], [214, 190, 110], [206, 138, 88], [168, 74, 72]]
+  },
+  groundwaterRecharge: {
+    titleZh: "地下水补给", unitZh: "mm/a", kind: "ramp", min: 0, max: 700, scale: "linear",
+    colors: [[186, 146, 96], [214, 196, 132], [156, 200, 168], [88, 164, 190], [52, 96, 160]]
+  },
+  soilStorage: {
+    titleZh: "土壤蓄水变化", unitZh: "mm", kind: "ramp", min: 250, max: 1500, scale: "linear",
+    colors: [[198, 158, 118], [216, 200, 150], [158, 196, 170], [96, 156, 186], [60, 100, 158]]
+  },
+  hydraulicConductivity: {
+    titleZh: "饱和导水率", unitZh: "mm/h", kind: "ramp", min: 0.1, max: 40, scale: "log",
+    colors: [[168, 132, 92], [206, 196, 140], [150, 200, 172], [80, 150, 190], [48, 88, 152]]
+  },
+  canopyRoughness: {
+    titleZh: "冠层粗糙度长度", unitZh: "m", kind: "ramp", min: 0, max: 3.2, scale: "linear",
+    colors: [[196, 190, 166], [150, 190, 138], [80, 152, 108], [46, 108, 88], [30, 70, 68]]
+  },
+  rootCohesion: {
+    titleZh: "根系黏聚力", unitZh: "—", kind: "ramp", min: 0.25, max: 0.85, scale: "linear",
+    colors: [[205, 190, 172], [186, 196, 150], [128, 176, 122], [70, 132, 98], [42, 84, 78]]
+  },
+  windShelter: {
+    titleZh: "风遮蔽", unitZh: "—", kind: "ramp", min: 0, max: 1.1, scale: "linear",
+    colors: [[92, 116, 148], [130, 164, 176], [186, 200, 176], [224, 206, 150], [232, 168, 108]]
+  },
+  rainShadow: {
+    titleZh: "雨影效应", unitZh: "—", kind: "ramp", min: 0, max: 0.35, scale: "linear",
+    colors: [[72, 128, 158], [108, 168, 176], [186, 202, 168], [226, 200, 132], [214, 146, 92]]
+  }
+  ,...CATALOGUED_LEGENDS
+});
 
 export function colorForValue(model, params, mode, i) {
   if (mode === "landscape") return model.height[i] <= params.seaLevel ? [34, 82, 125] : naturalTerrainColor(model, params, i);
@@ -2892,6 +2992,129 @@ export function colorForValue(model, params, mode, i) {
     ]);
   }
 
+  // ---------------------------------------------------------------------------------------------
+  // Parameter layers added for physical fields the model computes but did not draw.
+  //
+  // Every ramp domain below is the range the field actually reaches in a default scenario, checked
+  // before the layer was added: a field that is constant, or that only varies over a few percent of
+  // its range, is drawn flat and tells a reader nothing. Fields that failed that check are not here,
+  // and neither are the ones that are identically zero without imported demand or aquifer data —
+  // unmetDemand, aquiferVolume, sourceCount and the water-budget residual among them.
+  // ---------------------------------------------------------------------------------------------
+  if (mode === "aspect") {
+    // Aspect is circular: north is one colour from both sides, so it takes a hue wheel rather than a
+    // ramp, and flat ground has no aspect at all rather than an arbitrary one.
+    return model.slope[i] < 0.5 ? [126, 132, 128] : aspectColor(model.aspect[i]);
+  }
+  if (mode === "discharge") {
+    // Channel discharge spans five decades between a headwater and the trunk, so it is drawn on a log
+    // scale; a linear ramp would show the trunk and nothing else.
+    const value = Math.max(0, model.discharge[i]);
+    const t = clamp((Math.log10(Math.max(1, value)) - 3) / 5, 0, 1);
+    return mix3([62, 74, 92], [88, 168, 196], [232, 246, 250], t);
+  }
+  if (mode === "streamOrder") {
+    // Strahler order is a class, not a quantity: two second-order reaches are not twice a first-order
+    // one, so the layer is drawn as discrete classes.
+    const order = clamp(Math.round(model.streamOrder[i]), 0, 5);
+    return STREAM_ORDER_COLORS[order];
+  }
+  if (mode === "streamPower") {
+    // Stream power is concentrated in the channel, so dry cells stay as terrain-neutral background
+    // instead of being tinted as if they carried a little of it.
+    const value = model.hydraulics?.streamPowerWm2?.[i] ?? 0;
+    if (!(value > 0.01)) return [96, 104, 100];
+    const t = clamp((Math.log10(value) - 0.3) / 2.7, 0, 1);
+    return ramp(t, 0, 1, [[70, 96, 128], [104, 158, 176], [214, 200, 128], [232, 128, 92]]);
+  }
+  if (mode === "eventRunoff") {
+    return ramp(model.hydroBudget?.nrcsEventRunoffRatio?.[i] ?? 0, 0, 0.5, [
+      [222, 233, 220],
+      [156, 198, 158],
+      [90, 156, 154],
+      [58, 106, 158],
+      [42, 62, 122]
+    ]);
+  }
+  if (mode === "curveNumber") {
+    return ramp(model.surface?.curveNumber?.[i] ?? 0, 40, 90, [
+      [216, 226, 205],
+      [172, 204, 150],
+      [214, 190, 110],
+      [206, 138, 88],
+      [168, 74, 72]
+    ]);
+  }
+  if (mode === "groundwaterRecharge") {
+    return ramp(model.hydroBudget?.groundwaterRechargeMm?.[i] ?? 0, 0, 700, [
+      [186, 146, 96],
+      [214, 196, 132],
+      [156, 200, 168],
+      [88, 164, 190],
+      [52, 96, 160]
+    ]);
+  }
+  if (mode === "soilStorage") {
+    return ramp(model.hydroBudget?.soilStorageChangeMm?.[i] ?? 0, 250, 1500, [
+      [198, 158, 118],
+      [216, 200, 150],
+      [158, 196, 170],
+      [96, 156, 186],
+      [60, 100, 158]
+    ]);
+  }
+  if (mode === "hydraulicConductivity") {
+    // Saturated conductivity in a soil profile also spans orders of magnitude: sand against clay.
+    const value = Math.max(0, model.surface?.hydraulicConductivityMmHr?.[i] ?? 0);
+    const t = clamp((Math.log10(Math.max(0.1, value)) + 1) / 2.6, 0, 1);
+    return ramp(t, 0, 1, [[168, 132, 92], [206, 196, 140], [150, 200, 172], [80, 150, 190], [48, 88, 152]]);
+  }
+  if (mode === "canopyRoughness") {
+    return ramp(model.surface?.canopyRoughnessLengthM?.[i] ?? 0, 0, 3.2, [
+      [196, 190, 166],
+      [150, 190, 138],
+      [80, 152, 108],
+      [46, 108, 88],
+      [30, 70, 68]
+    ]);
+  }
+  if (mode === "rootCohesion") {
+    // Root reinforcement is what a vegetated slope has that a bare one does not, so it is read against
+    // a bare-soil baseline rather than from zero.
+    return ramp(model.surface?.rootCohesion?.[i] ?? 0, 0.25, 0.85, [
+      [205, 190, 172],
+      [186, 196, 150],
+      [128, 176, 122],
+      [70, 132, 98],
+      [42, 84, 78]
+    ]);
+  }
+  if (mode === "windShelter") {
+    return ramp(model.wind?.shelter?.[i] ?? 0, 0, 1.1, [
+      [92, 116, 148],
+      [130, 164, 176],
+      [186, 200, 176],
+      [224, 206, 150],
+      [232, 168, 108]
+    ]);
+  }
+  if (mode === "rainShadow") {
+    // Rain shadow is a fraction of the moisture the prevailing wind still carries, so its domain is
+    // small and it is stretched across the range it actually reaches.
+    return ramp(model.rainShadow?.[i] ?? 0, 0, 0.35, [
+      [72, 128, 158],
+      [108, 168, 176],
+      [186, 202, 168],
+      [226, 200, 132],
+      [214, 146, 92]
+    ]);
+  }
+
+  // Layers that are read straight off the model through the parameter catalogue: one table decides the
+  // colour, the key and the picker entry. See parameterLayers.js.
+  const catalogued = parameterLayerColor(model, mode, i);
+  if (catalogued) return catalogued;
+
   const seaLevel = params.seaLevel;
   const h = model.height[i];
   const t = clamp((h - seaLevel) / Math.max(1, model.stats.maxElevation - seaLevel), 0, 1);
@@ -3264,6 +3487,7 @@ export function buildWatershedDelineation(model, params = {}, options = {}) {
     outletSelection,
     outlet: {
       index: outletIndex,
+      ...(outletIndex === model.terminalBasin?.index ? { type: "inland-terminal" } : {}),
       xKm: round(outletPoint.xKm, 4),
       yKm: round(outletPoint.yKm, 4),
       elevationM: round(model.height[outletIndex], 3),
@@ -5220,9 +5444,23 @@ export function makeSubsurfaceCubeLedgerCSV(input, options = {}) {
   ].join("\n");
 }
 
+// Column reasoning atlases, keyed by the computed volume they describe. A WeakMap keeps no volume alive
+// after the model that owns it is replaced.
+const columnReasoningAtlasCache = new WeakMap();
+
 export function buildSubsurfaceColumnReasoningAtlas(model, params = {}, options = {}) {
   if (!model?.subsurface?.voxelCount) throw new Error("A computed model with subsurface voxels is required");
   const volume = model.subsurface;
+  // The atlas is a pure function of the computed volume — its only other input, the map size, is read off
+  // the model — and the export and the report summary both ask for it, so it is built once per volume.
+  const cached = columnReasoningAtlasCache.get(volume);
+  if (cached) return cached;
+  const atlas = computeSubsurfaceColumnReasoningAtlas(model, params, volume, options);
+  columnReasoningAtlasCache.set(volume, atlas);
+  return atlas;
+}
+
+function computeSubsurfaceColumnReasoningAtlas(model, params, volume, options) {
   const gridN = volume.gridN;
   const layerCount = volume.layerCount;
   const columnCellCount = volume.columnCellCount;
@@ -7528,16 +7766,15 @@ function generateTerrain(n, params) {
     (geomorphologyPresetById(params.geomorphologyPreset)?.seedOffset || 0) +
     (scenicPresetById(params.scenicPreset)?.seedOffset || 0);
   const relief = Number(params.relief);
-  const scenicHeight = params.scenicPreset === "grand_canyon" ? grandCanyonHeight
-    : params.scenicPreset === "yosemite_valley" ? yosemiteValleyHeight
-      : params.scenicPreset === "guilin_lijiang" ? guilinKarstHeight
-        : params.scenicPreset === "mount_fuji" ? mountFujiHeight : null;
-  if (scenicHeight) {
+  const landform = landformForTerrain(params);
+  if (landform?.replacesGenericField) {
+    // A modelled landform builds the whole field itself, so the generic noise path and the parametric
+    // geomorphology delta are both skipped: adding a delta here would shape the landform twice.
     const sizeKm = Number(params.mapSizeKm);
-    const towerGrid = params.scenicPreset === "guilin_lijiang" ? buildGuilinTowerGrid(seed, sizeKm) : null;
+    const prepared = landform.prepare ? landform.prepare(seed, sizeKm, landform.config) : null;
     for (let y = 0; y < n; y += 1) {
       for (let x = 0; x < n; x += 1) {
-        height[y * n + x] = scenicHeight(x / (n - 1), y / (n - 1), seed, relief, sizeKm, towerGrid);
+        height[y * n + x] = landform.height(x / (n - 1), y / (n - 1), seed, relief, sizeKm, prepared);
       }
     }
     preconditionTerrain(height, n, params);
@@ -7565,7 +7802,7 @@ function generateTerrain(n, params) {
   const ridgeSeparationKm = 20 + hash01(11, 15, seed) * 15;
   const basinXKm = (hash01(5, 7, seed) - 0.5) * 64;
   const basinYKm = (hash01(7, 5, seed) - 0.5) * 64;
-  const coastalLandform = ["fjord_coast", "coastal_cliff", "basalt_column_coast", "limestone_sea_stacks", "delta_wetland", "volcanic_island"].includes(params.geomorphologyPreset) || params.scenicPreset === "ha_long_bay";
+  const coastalLandform = ["coastal_cliff", "basalt_column_coast", "limestone_sea_stacks", "delta_wetland", "volcanic_island"].includes(params.geomorphologyPreset);
   const coastalFrame = coastalLandform ? 1 : params.geomorphologyPreset === "custom" ? smoothstep(48, 96, sizeKm) : 0;
 
   for (let y = 0; y < n; y += 1) {
@@ -7639,7 +7876,6 @@ function applyGeomorphologyPresetToHeight(height, n, params) {
       else if (id === "volcanic_island") delta = volcanicIslandDelta(nx, ny, seed, relief, process);
       else if (id === "delta_wetland") delta = deltaWetlandDelta(nx, ny, seed, relief, process);
       else if (id === "desert_dune") delta = desertDuneDelta(nx, ny, seed, relief, process);
-      else if (id === "fjord_coast") delta = fjordCoastDelta(nx, ny, seed, relief, process);
       else if (id === "danxia_mesa") delta = danxiaMesaDelta(nx, ny, seed, relief, process);
       else if (id === "loess_plateau") delta = loessPlateauDelta(nx, ny, seed, relief, process);
       else if (id === "badlands_coulee") delta = badlandsCouleeDelta(nx, ny, seed, relief, process);
@@ -7652,7 +7888,6 @@ function applyGeomorphologyPresetToHeight(height, n, params) {
       else if (id === "hoodoos_amphitheater") delta = hoodoosAmphitheaterDelta(nx, ny, seed, relief, process);
       else if (id === "limestone_sea_stacks") delta = limestoneSeaStacksDelta(nx, ny, seed, relief, process);
       else if (id === "quartz_sandstone_pillars") delta = quartzSandstonePillarsDelta(nx, ny, seed, relief, process);
-      else if (id === "evaporite_playa") delta = evaporitePlayaDelta(nx, ny, seed, relief, process);
       if (delta) height[i] = clamp(height[i] + delta, 0, MAX_TERRAIN_ELEVATION_M);
     }
   }
@@ -7728,59 +7963,193 @@ function yosemiteValleyHeight(nx, ny, seed, relief, mapSizeKm) {
   );
 }
 
-function buildGuilinTowerGrid(seed, mapSizeKm) {
-  const sizeKm = Number.isFinite(mapSizeKm) && mapSizeKm > 0 ? mapSizeKm : MAP_SIZE_KM;
-  const count = clamp(Math.round(sizeKm / 2.8), 6, 64);
+/*
+ * Discrete-feature landforms.
+ *
+ * The generic terrain field is layered noise, and a geomorphology delta perturbs it. Some landforms
+ * are unreachable that way because they are built from discrete features rather than from a continuous
+ * field: a separable sine lattice can give regular columns or a continuous plateau, but never
+ * irregular spacing, individually shaped features and a shared summit level at the same time. Those
+ * landforms are modelled here.
+ *
+ * A scenic reference therefore selects a model and supplies its parameters as data, so a reference
+ * that uses an existing model is a table row rather than another function. A model that builds the
+ * field itself says so through `replacesGenericField`, and that flag is the only reason the parametric
+ * geomorphology delta is skipped for a reference.
+ */
+
+// One jittered cell grid serves every discrete-feature landform. Distance is normalised by each
+// feature's own radius and elongation, so a single field carries squat columns and long mesas alike.
+function prepareFeatureField(seed, sizeKm, config) {
+  const spacingKm = clamp(Number(config.spacingKm) || 2.8, 0.3, 16);
+  const count = clamp(Math.round(sizeKm / spacingKm), 4, 96);
   const stride = count + 2;
-  const spacingKm = sizeKm / count;
-  const towers = new Array(stride * stride);
+  const cellKm = sizeKm / count;
+  const salt = Number(config.salt) || 0;
+  const [radiusMin, radiusSpan] = config.radius;
+  const [aspectMin, aspectSpan] = config.aspect;
+  const [riseMin, riseSpan] = config.riseM;
+  const [shapeMin, shapeSpan] = config.shape;
+  const features = new Array(stride * stride);
   for (let y = -1; y <= count; y += 1) {
     for (let x = -1; x <= count; x += 1) {
-      const angle = hash01(x, y, seed + 1229) * Math.PI;
-      const cluster = fbm(x * 0.24 + 3, y * 0.24 - 5, seed + 1231, 3, 2, 0.5);
-      towers[(y + 1) * stride + x + 1] = {
-        x: (x + 0.10 + hash01(x, y, seed + 1201) * 0.80) / count,
-        y: (y + 0.10 + hash01(x, y, seed + 1207) * 0.80) / count,
-        radiusKm: spacingKm * (0.20 + hash01(x, y, seed + 1213) * 0.25),
-        aspect: 0.76 + hash01(x, y, seed + 1217) * 0.55,
+      // A feature is missing either because the rock was never there or because it has been removed.
+      // The absence rate rises with a regional field, so a massif can dissolve across a whole flank
+      // instead of cell by cell.
+      const region = fbm(x * 0.24 + 3, y * 0.24 - 5, seed + 1231 + salt, 3, 2, 0.5);
+      const absence = clamp(config.absenceBase + config.absenceRegional * region, 0, 1);
+      const angle = hash01(x, y, seed + 1229 + salt) * Math.PI;
+      features[(y + 1) * stride + x + 1] = {
+        x: (x + 0.10 + hash01(x, y, seed + 1201 + salt) * 0.80) / count,
+        y: (y + 0.10 + hash01(x, y, seed + 1207 + salt) * 0.80) / count,
+        radiusKm: cellKm * (radiusMin + hash01(x, y, seed + 1213 + salt) * radiusSpan),
+        aspect: aspectMin + hash01(x, y, seed + 1217 + salt) * aspectSpan,
         cosAngle: Math.cos(angle),
         sinAngle: Math.sin(angle),
-        riseM: hash01(x, y, seed + 1223) < 0.40 + cluster * 0.30
-          ? 0 : 270 + hash01(x, y, seed + 1219) * 570,
-        shape: 0.28 + hash01(x, y, seed + 1237) * 0.28
+        riseM: riseMin + hash01(x, y, seed + 1219 + salt) * riseSpan,
+        shape: shapeMin + hash01(x, y, seed + 1237 + salt) * shapeSpan,
+        present: hash01(x, y, seed + 1223 + salt) >= absence
       };
     }
   }
-  return { count, stride, towers };
+  return { count, stride, features };
 }
 
-function guilinKarstHeight(nx, ny, seed, relief, mapSizeKm, towerGrid) {
-  const sizeKm = Number.isFinite(mapSizeKm) && mapSizeKm > 0 ? mapSizeKm : MAP_SIZE_KM;
-  const { count, stride, towers } = towerGrid;
-  const gx = Math.min(count - 1, Math.floor(nx * count));
-  const gy = Math.min(count - 1, Math.floor(ny * count));
-  let peak = 0;
+// The nearest feature to a sample, measured in units of that feature's own radius: 1 is its edge.
+function nearestFeature(field, nx, ny, sizeKm) {
+  const { count, stride, features } = field;
+  const gx = clamp(Math.floor(nx * count), 0, count - 1);
+  const gy = clamp(Math.floor(ny * count), 0, count - 1);
+  let distance = Infinity;
+  let riseM = 0;
+  let shape = 0.5;
   for (let y = gy - 1; y <= gy + 1; y += 1) {
     for (let x = gx - 1; x <= gx + 1; x += 1) {
-      const tower = towers[(y + 1) * stride + x + 1];
-      if (!tower.riseM) continue;
-      const dxKm = (nx - tower.x) * sizeKm;
-      const dyKm = (ny - tower.y) * sizeKm;
-      const alongKm = dxKm * tower.cosAngle + dyKm * tower.sinAngle;
-      const acrossKm = dyKm * tower.cosAngle - dxKm * tower.sinAngle;
-      const scaledDistance = Math.hypot(alongKm / tower.aspect, acrossKm * tower.aspect);
-      const footprint = Math.max(0, 1 - Math.pow(scaledDistance / tower.radiusKm, 2));
-      peak = Math.max(peak, tower.riseM * Math.pow(footprint, tower.shape));
+      const feature = features[(y + 1) * stride + x + 1];
+      if (!feature.present) continue;
+      const dxKm = (nx - feature.x) * sizeKm;
+      const dyKm = (ny - feature.y) * sizeKm;
+      const alongKm = dxKm * feature.cosAngle + dyKm * feature.sinAngle;
+      const acrossKm = dyKm * feature.cosAngle - dxKm * feature.sinAngle;
+      const scaled = Math.hypot(alongKm / feature.aspect, acrossKm * feature.aspect) / feature.radiusKm;
+      if (scaled < distance) {
+        distance = scaled;
+        riseM = feature.riseM;
+        shape = feature.shape;
+      }
     }
   }
-  const riverCenter = 0.54 + Math.sin(nx * Math.PI * 3.0 + seed * 0.0005) * 0.035;
-  const riverDistanceKm = Math.abs(ny - riverCenter) * sizeKm;
-  const floodplain = smoothstep(0.65, 2.15, riverDistanceKm);
-  const plain = 135 + (1 - nx) * sizeKm * 1.6 +
-    (fbm(nx * 5 + 3, ny * 5 - 7, seed + 1241, 3, 2, 0.5) - 0.5) * 7;
-  const valley = Math.exp(-Math.pow(riverDistanceKm / 0.7, 2)) * 20;
-  return clamp(plain + peak * clamp(relief / 900, 0.4, 1.8) * floodplain - valley, 1, MAX_TERRAIN_ELEVATION_M);
+  return { distance, riseM, shape };
 }
+
+// How a feature falls away from its summit. These are the three ways rock stands up in the references:
+// a dome that closes quadratically, a quarried column with near-vertical flanks, and a flat cap.
+function featureProfile(mode, distance, parameter) {
+  if (!Number.isFinite(distance)) return 0;
+  if (mode === "stepped") return Math.pow(1 - smoothstep(0.70, 1.0, distance), 0.42);
+  if (mode === "capped") return 1 - smoothstep(parameter, parameter + 0.26, distance);
+  return Math.pow(Math.max(0, 1 - distance * distance), parameter);
+}
+
+/*
+ * A plateau, plain or bay floor cut by a field of discrete features: karst towers, quarried sandstone
+ * columns, desert buttes, drowned islands. The composition is the same in every case: a base surface,
+ * a summit surface, and a profile between them that the feature field supplies.
+ */
+function dissectedPlateauHeight(nx, ny, seed, relief, sizeKm, prepared) {
+  const { config, field } = prepared;
+  const scale = clamp(relief / config.referenceReliefM, 0.4, 1.9);
+  const feature = nearestFeature(field, nx, ny, sizeKm);
+  let profile = featureProfile(config.profile, feature.distance, feature.shape);
+  if (config.talus) {
+    profile += (1 - smoothstep(0.84, config.talus.width, feature.distance)) * config.talus.height;
+  }
+  // A corridor is a river valley or a drowned lowland: it removes the features inside it and cuts the
+  // base beneath them.
+  let corridorMask = 1;
+  let corridorCut = 0;
+  if (config.corridor) {
+    const center = config.corridor.centerFrac +
+      Math.sin(nx * Math.PI * config.corridor.wanderFrequency + seed * 0.0005) * config.corridor.wander;
+    const distanceKm = Math.abs(ny - center) * sizeKm;
+    corridorMask = smoothstep(config.corridor.maskKm[0], config.corridor.maskKm[1], distanceKm);
+    corridorCut = Math.exp(-Math.pow(distanceKm / config.corridor.cutKm, 2)) * config.corridor.cutM;
+  }
+  const baseM = config.base.elevationM + (1 - nx) * sizeKm * config.base.gradientPerKm - corridorCut +
+    (config.base.noiseM ? (fbm(nx * config.base.noiseScale + 6, ny * config.base.noiseScale - 9, seed + config.base.salt, 3, 2, 0.5) - 0.5) * config.base.noiseM : 0) +
+    (config.base.detailM ? (fbm(nx * config.base.detailScale - 3, ny * config.base.detailScale + 8, seed + config.base.salt + 6, 3, 2, 0.5) - 0.5) * config.base.detailM : 0);
+  // A feature either carries its own summit above the local base — a tower on a plain, an island in a
+  // bay — or contributes to one shared summit level, which is what a quarried plateau is.
+  const topM = config.top.sharedM === null
+    ? baseM + feature.riseM * scale
+    : config.top.sharedM + feature.riseM * config.top.variation * scale;
+  const topNoise = config.top.noiseM
+    ? (fbm(nx * config.top.noiseScale - 6, ny * config.top.noiseScale + 13, seed + config.top.salt, 3, 2, 0.46) - 0.5) * config.top.noiseM
+    : 0;
+  const upland = config.upland
+    ? (fbm(nx * config.upland.noiseScale + 4, ny * config.upland.noiseScale - 7, seed + config.upland.salt, 3, 2, 0.5) - 0.5) * config.upland.noiseM
+    : 0;
+  const cover = clamp(profile * corridorMask, 0, 1);
+  let surface = baseM + (topM + topNoise - baseM) * cover;
+  if (config.intact) {
+    // Whole areas of the plateau were never dissected, so they stay at the shared summit level.
+    const intactMask = smoothstep(config.intact.edge[0], config.intact.edge[1],
+      fbm(nx * config.intact.noiseScale + 11, ny * config.intact.noiseScale - 2, seed + config.intact.salt, 3, 2, 0.5));
+    surface = lerp(surface + upland * cover, config.top.sharedM + upland, intactMask);
+  }
+  return clamp(surface, 1, MAX_TERRAIN_ELEVATION_M);
+}
+
+const WULINGYUAN_PLATEAU = Object.freeze({
+  referenceReliefM: 2225, spacingKm: 0.62, absenceBase: -0.35, absenceRegional: 1.5, salt: 0,
+  radius: [0.36, 0.14], aspect: [0.66, 0.62], riseM: [250, 430], shape: [0.28, 0.28],
+  profile: "stepped",
+  base: { elevationM: 355, gradientPerKm: 0, noiseM: 110, noiseScale: 2.3, salt: 2143 },
+  top: { sharedM: 1010, variation: 0.06, noiseM: 34, noiseScale: 26, salt: 2159 },
+  upland: { noiseM: 34, noiseScale: 4.5, salt: 2161 },
+  intact: { edge: [0.66, 0.84], noiseScale: 1.7, salt: 2153 }
+});
+
+/*
+ * One entry per reference that uses the model. `radius`, `aspect`, `riseM` and `shape` are [minimum,
+ * span] pairs; every other number is read straight through, so a row can be tuned without touching the
+ * model. The comments state which real structure each row is reproducing.
+ */
+const PLATEAU_CONFIGS = Object.freeze({
+  // 桂林漓江. Isolated towers standing on a river plain: each carries its own summit, and the corridor
+  // both removes the towers and cuts the plain along the river.
+  guilin: {
+    referenceReliefM: 900, spacingKm: 2.8, absenceBase: 0.40, absenceRegional: 0.30, salt: 0,
+    radius: [0.20, 0.25], aspect: [0.76, 0.55], riseM: [270, 570], shape: [0.28, 0.28],
+    profile: "rounded",
+    base: { elevationM: 135, gradientPerKm: 1.6, noiseM: 7, noiseScale: 5, salt: 1241 },
+    top: { sharedM: null, variation: 1, noiseM: 0, noiseScale: 9, salt: 1243 },
+    corridor: { centerFrac: 0.54, wander: 0.035, wanderFrequency: 3, maskKm: [0.65, 2.15], cutM: 20, cutKm: 0.7 }
+  },
+  // 武陵源石英砂岩峰林. One plateau quarried by its joints: the summits share a level, whole areas were
+  // never dissected, and every flank is near-vertical.
+  wulingyuan: WULINGYUAN_PLATEAU,
+  // 张家界. The scenic area of the same massif, drawn denser than the wider reference.
+  zhangjiajie: Object.freeze({ ...WULINGYUAN_PLATEAU, spacingKm: 0.76 }),
+  // 下龙湾. The same towers drowned: the base is the bay floor and the features are the only land there
+  // is, so the towers are what stands above the water rather than decoration on a plain.
+  drownedKarst: {
+    referenceReliefM: 1250, spacingKm: 1.15, absenceBase: 0.40, absenceRegional: 0.30, salt: 5,
+    radius: [0.20, 0.25], aspect: [0.76, 0.55], riseM: [270, 570], shape: [0.28, 0.28],
+    profile: "rounded",
+    base: { elevationM: 62, gradientPerKm: 0, noiseM: 44, noiseScale: 4.1, salt: 2301 },
+    top: { sharedM: null, variation: 1, noiseM: 26, noiseScale: 21, salt: 2307 }
+  },
+  // 纪念碑谷. A few large flat-topped features on a plain that is otherwise empty, each with a talus
+  // apron that reaches further out than its wall.
+  monument: {
+    referenceReliefM: 1850, spacingKm: 6, absenceBase: 0.70, absenceRegional: 0, salt: 0,
+    radius: [0.17, 0.13], aspect: [1.35, 1.25], riseM: [240, 190], shape: [0.52, 0.14],
+    profile: "capped", talus: { width: 1.42, height: 0.17 },
+    base: { elevationM: 1618, gradientPerKm: 0, noiseM: 52, noiseScale: 2.1, salt: 2281, detailM: 22, detailScale: 7 },
+    top: { sharedM: null, variation: 1, noiseM: 12, noiseScale: 14, salt: 2287 }
+  }
+});
 
 function mountFujiHeight(nx, ny, seed, relief, mapSizeKm) {
   const sizeKm = Number.isFinite(mapSizeKm) && mapSizeKm > 0 ? mapSizeKm : MAP_SIZE_KM;
@@ -7804,6 +8173,169 @@ function mountFujiHeight(nx, ny, seed, relief, mapSizeKm) {
   return clamp(base + 3200 * scale * cone + craterRim - craterBowl - gully * 125 * scale +
     flankVent + lavaTexture, 1, MAX_TERRAIN_ELEVATION_M);
 }
+
+/*
+ * 纳米布 索苏斯盐沼 线性沙丘.
+ *
+ * A linear dune field aligned with the prevailing wind, cut by a clay pan. The readable structure is
+ * the asymmetry: a long windward ramp and a short lee slip face, crest lines that stay parallel to the
+ * wind and sinuous along it, flat interdune corridors between them, and a pan that is flatter than
+ * anything around it. Aligning the pattern with the modelled wind direction is what keeps it from
+ * reading as generic dunes.
+ */
+function linearDuneHeight(nx, ny, seed, relief, mapSizeKm, prepared) {
+  const sizeKm = Number.isFinite(mapSizeKm) && mapSizeKm > 0 ? mapSizeKm : MAP_SIZE_KM;
+  const scale = clamp(relief / 1280, 0.4, 1.8);
+  // One source of truth for the wind: the preset's own aeolian alignment reaches the generator
+  // through `prepare`, so the drawn dunes and the reported process cannot disagree.
+  const azimuth = ((Number(prepared?.azimuthDeg) || NAMIB_DUNE_AZIMUTH_DEG) * Math.PI) / 180;
+  const cos = Math.cos(azimuth);
+  const sin = Math.sin(azimuth);
+  const xKm = (nx - 0.5) * sizeKm;
+  const yKm = (ny - 0.5) * sizeKm;
+  const alongKm = xKm * cos + yKm * sin;
+  const acrossKm = -xKm * sin + yKm * cos;
+  const wavelengthKm = clamp(sizeKm * 0.055, 0.65, 2.3);
+  // Crest lines wander along their own length, which is what keeps a dune field from looking combed.
+  // The wander stays well under one wavelength so the field keeps a single strong alignment.
+  const warpKm = (fbm(alongKm / 13 + 3, 0, seed + 2203, 3, 2, 0.5) - 0.5) * wavelengthKm * 0.8;
+  const crestPhase = (acrossKm + warpKm) / wavelengthKm;
+  const profile = crestPhase - Math.floor(crestPhase);
+  const windward = Math.pow(profile / 0.7, 1.35);
+  const lee = Math.pow(clamp(1 - (profile - 0.7) / 0.3, 0, 1), 0.8);
+  const dune = profile < 0.7 ? windward : lee;
+  const interduneM = 688 + (fbm(alongKm / 9, acrossKm / 9, seed + 2213, 2, 2, 0.5) - 0.5) * 8;
+  const duneHeightM = (92 + fbm(alongKm / 22 + 5, 0, seed + 2219, 3, 2, 0.5) * 40) * scale;
+  const panKm = Math.hypot(xKm - sizeKm * 0.05, yKm + sizeKm * 0.045);
+  const pan = 1 - smoothstep(sizeKm * 0.03, sizeKm * 0.085, panKm);
+  const duneHeight = interduneM + dune * duneHeightM;
+  return clamp(lerp(duneHeight, 646 + (fbm(xKm / 3 + 2, yKm / 3 - 5, seed + 2221, 2, 2, 0.5) - 0.5) * 1.6, pan), 1, MAX_TERRAIN_ELEVATION_M);
+}
+
+/*
+ * 乌尤尼盐沼 蒸发盐壳盆地.
+ *
+ * The floor has metre-scale relief while the fan aprons, residual hills and rim rise above it.
+ */
+function evaporitePlayaHeight(nx, ny, seed, relief, sizeKm, { datumM, phase }) {
+  const scale = clamp(relief / 360, 0.5, 3.2);
+  const x = nx - 0.5;
+  const y = ny - 0.5;
+  const radius = Math.hypot(x, y) * 2;
+  const crustM = (fbm(nx * 9 + 4, ny * 9 - 6, seed + 2221, 3, 2, 0.5) - 0.5) * 3.0;
+  // Polygonal salt polygons are drawn as millimetre-scale shading in the material, not as elevation.
+  const rimEdge = radius + (fbm(nx * 3.3 + 8, ny * 3.3 - 2, seed + 2227, 3, 2, 0.5) - 0.5) * 0.18;
+  const rim = smoothstep(0.70, 1.02, rimEdge);
+  const rimM = (260 + fbm(nx * 5 + 2, ny * 5 - 8, seed + 2231, 3, 2, 0.5) * 430) * scale;
+  const angle = Math.atan2(y, x) - phase;
+  // Broad aprons spread from the mountain front and taper onto the nearly flat pan.
+  const fanLobes = (0.5 + 0.5 * Math.cos(angle * 5 + Math.sin(angle * 3))) ** 2;
+  const fanM = smoothstep(0.37, 0.81, radius) * (1 - rim) * (24 + 78 * fanLobes) * scale;
+  const floorGradeM = 6 * radius ** 2;
+  const islands = [[0.29, 0.68, 210], [0.71, 0.33, 140]];
+  let islandM = 0;
+  for (const [islandX, islandY, islandRise] of islands) {
+    const islandKm = Math.hypot((nx - islandX) * sizeKm, (ny - islandY) * sizeKm);
+    islandM += Math.exp(-Math.pow(islandKm / clamp(sizeKm * 0.018, 0.35, 1.1), 2)) * islandRise * scale;
+  }
+  return clamp(datumM + floorGradeM + crustM + fanM + rim * rimM + islandM, 1, MAX_TERRAIN_ELEVATION_M);
+}
+
+function fjordHeight(nx, ny, seed, relief, _sizeKm, { datumM, width, bend, phase }) {
+  const center = 0.5 + bend * Math.sin(ny * 6) + 0.025 * Math.sin(ny * 14 + phase) * Math.sin(ny * Math.PI);
+  const halfWidth = width * (1 - 0.24 * smoothstep(0.46, 0.77, ny));
+  const distance = Math.hypot((nx - center) / halfWidth, Math.max(0, ny - 0.76) / 0.16);
+  const basin = Math.exp(-(((ny - 0.49) / 0.22) ** 2));
+  const sill = Math.exp(-(((ny - 0.18) / 0.065) ** 2));
+  const bedM = -122 - 255 * basin + 83 * sill + 110 * smoothstep(0.72, 0.92, ny);
+  const wall = smoothstep(0.45, 1.66, distance);
+  const rugged = fbm(nx * 9, ny * 7, seed + 3229, 4, 2, 0.5);
+  const spur = 0.5 + 0.5 * Math.sin(ny * 41 + (nx < center ? phase : phase + 2));
+  const uplandM = relief * (0.37 + rugged * 0.32 + spur * 0.10);
+  // Side troughs meet the main valley high on its wall.
+  const branchY = ny + Math.max(0, distance - 0.9) * (nx < center ? -0.053 : 0.065);
+  const branch = Math.exp(-(((branchY - 0.42) / 0.033) ** 2)) +
+    Math.exp(-(((branchY - 0.66) / 0.036) ** 2));
+  const hangingValleyM = branch * relief * 0.16 * smoothstep(0.8, 1.42, distance);
+  const coastline = 0.095 + 0.027 * Math.sin(nx * 14 + phase);
+  const land = smoothstep(coastline - 0.035, coastline + 0.075, ny);
+  const terrain = lerp(bedM, uplandM - hangingValleyM, wall);
+  return clamp(datumM + lerp(-115, terrain, land), -1000, MAX_TERRAIN_ELEVATION_M);
+}
+
+/*
+ * Landform models and the references that select them.
+ *
+ * A landform model answers one question: what is the elevation here? The generic field answers it with
+ * layered noise and a geomorphology delta perturbs that answer, which is enough for a canyon, a glacial
+ * trough or a volcanic cone. It is not enough for a landform built from discrete features, and those are
+ * modelled separately (see the discrete-feature section above).
+ *
+ * A scenic or generic preset selects a model from this table. A complete elevation field bypasses
+ * the additive geomorphology deltas. The preset still supplies process and material settings.
+ */
+const LANDFORM_MODELS = Object.freeze({
+  canyonProfile: { height: grandCanyonHeight, prepare: null },
+  glacialTrough: { height: yosemiteValleyHeight, prepare: null },
+  volcanicCone: { height: mountFujiHeight, prepare: null },
+  dissectedPlateau: {
+    height: dissectedPlateauHeight,
+    prepare: (seed, sizeKm, config) => ({ config, field: prepareFeatureField(seed, sizeKm, config) })
+  },
+  linearDuneField: { height: linearDuneHeight, prepare: (seed, sizeKm, config) => config },
+  evaporiteBasin: { height: evaporitePlayaHeight, prepare: prepareLandformOrientation },
+  marineTrough: { height: fjordHeight, prepare: prepareLandformOrientation }
+});
+
+function prepareLandformOrientation(seed, _sizeKm, config) {
+  return { ...config, phase: hash01(19, 23, seed) * Math.PI * 2 };
+}
+
+const GEOMORPHOLOGY_LANDFORMS = Object.freeze({
+  evaporite_playa: { model: "evaporiteBasin", config: { datumM: 340 } },
+  fjord_coast: { model: "marineTrough", config: { datumM: 220, width: 0.142, bend: 0.058 } }
+});
+
+const SCENIC_LANDFORMS = Object.freeze({
+  grand_canyon: { model: "canyonProfile" },
+  yosemite_valley: { model: "glacialTrough" },
+  mount_fuji: { model: "volcanicCone" },
+  guilin_lijiang: { model: "dissectedPlateau", config: PLATEAU_CONFIGS.guilin },
+  ha_long_bay: { model: "dissectedPlateau", config: PLATEAU_CONFIGS.drownedKarst },
+  wulingyuan_quartz_sandstone: { model: "dissectedPlateau", config: PLATEAU_CONFIGS.wulingyuan },
+  zhangjiajie: { model: "dissectedPlateau", config: PLATEAU_CONFIGS.zhangjiajie },
+  monument_valley: { model: "dissectedPlateau", config: PLATEAU_CONFIGS.monument },
+  namib_sossusvlei: { model: "linearDuneField", config: { azimuthDeg: NAMIB_DUNE_AZIMUTH_DEG } },
+  salar_de_uyuni: { model: "evaporiteBasin", config: { datumM: 3653 } },
+  iceland_fjord: { model: "marineTrough", config: { datumM: 230, width: 0.162, bend: 0.033 } },
+  geirangerfjord: { model: "marineTrough", config: { datumM: 245, width: 0.112, bend: 0.096 } }
+});
+
+/**
+ * The landform a scenic reference reproduces, or null when the reference is parametric only.
+ * Exported so a test can walk the table instead of trusting the dispatch below.
+ */
+export function scenicLandform(presetId) {
+  return resolveLandform(SCENIC_LANDFORMS[String(presetId || "")]);
+}
+
+function landformForTerrain(params) {
+  return scenicLandform(params.scenicPreset) ?? resolveLandform(GEOMORPHOLOGY_LANDFORMS[params.geomorphologyPreset]);
+}
+
+function resolveLandform(entry) {
+  if (!entry) return null;
+  const model = LANDFORM_MODELS[entry.model];
+  if (!model) return null;
+  return {
+    id: entry.model,
+    height: model.height,
+    prepare: model.prepare,
+    config: entry.config ?? null,
+    replacesGenericField: true
+  };
+}
+
 
 function canyonPlateauDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT) {
   const incisionStrength = 0.28 + process.canyonIncision * 0.28;
@@ -7938,29 +8470,6 @@ function desertDuneDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT
   const dune = Math.pow(clamp((waveA * 0.7 + waveB * 0.3 + 1) / 2, 0, 1), 2.2);
   const slipFace = Math.pow(clamp(waveA, 0, 1), 5) * process.duneField;
   return (dune - 0.42) * relief * (0.1 + process.duneField * 0.16) + slipFace * relief * 0.045;
-}
-
-function fjordCoastDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT) {
-  const troughA = Math.abs(nx - (0.28 + Math.sin(ny * 7 + seed * 0.002) * 0.055));
-  const troughB = Math.abs(nx - (0.62 + Math.sin(ny * 5.8 + 1.8) * 0.06));
-  const cut = Math.max(Math.exp(-Math.pow(troughA * (15 + process.fjordTrough * 8), 2)), Math.exp(-Math.pow(troughB * (14 + process.fjordTrough * 8), 2)));
-  const walls = Math.max(Math.exp(-Math.pow(Math.abs(troughA - 0.08) * 18, 2)), Math.exp(-Math.pow(Math.abs(troughB - 0.09) * 18, 2)));
-  const marineBench = smoothstep(0.72, 1, ny) * (0.6 + process.coastalAbrasion * 0.5);
-  const hanging = process.hangingValleyWaterfall || 0;
-  const sideValleyA = Math.exp(-Math.pow(Math.abs(ny - (0.38 + Math.sin(nx * 9.0 + seed * 0.001) * 0.035)) * (20 + hanging * 14), 2));
-  const sideValleyB = Math.exp(-Math.pow(Math.abs(ny - (0.64 + Math.sin(nx * 7.6 + 1.8) * 0.04)) * (18 + hanging * 14), 2));
-  const waterfallGroove = Math.max(sideValleyA, sideValleyB) * Math.max(
-    Math.exp(-Math.pow(Math.abs(troughA - 0.12) * (16 + hanging * 10), 2)),
-    Math.exp(-Math.pow(Math.abs(troughB - 0.13) * (15 + hanging * 10), 2))
-  );
-  const hangingLip = waterfallGroove * (0.5 + 0.5 * Math.sin((nx * 18 + ny * 11 + seed * 0.002) * Math.PI));
-  return (
-    walls * relief * (0.12 + process.structuralControl * 0.12) -
-    cut * relief * (0.2 + process.fjordTrough * 0.2) -
-    marineBench * relief * 0.1 -
-    waterfallGroove * relief * hanging * 0.075 +
-    hangingLip * relief * hanging * 0.045
-  );
 }
 
 function danxiaMesaDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT) {
@@ -8099,26 +8608,6 @@ function quartzSandstonePillarsDelta(nx, ny, seed, relief, process = TERRAIN_PRO
     valley * relief * process.hydrologyCoupling * 0.08
   );
 }
-function evaporitePlayaDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT) {
-  const dx = nx - 0.5 + Math.sin(ny * 3.1 + seed * 0.001) * 0.018;
-  const dy = ny - 0.52 + Math.sin(nx * 2.7 + seed * 0.0013) * 0.014;
-  const r = Math.hypot(dx * 0.92, dy * 1.12);
-  const basin = Math.exp(-Math.pow(r * (2.4 + process.lowReliefBasin * 1.2), 3.0));
-  const rim = Math.exp(-Math.pow(Math.abs(r - 0.42) * (7 + process.structuralControl * 5), 2));
-  const saltPan = Math.exp(-Math.pow(r * (3.6 + process.evaporiteCrust * 1.6), 4.0));
-  const polygonA = Math.sin((nx * 42 + seed * 0.002) * Math.PI);
-  const polygonB = Math.sin(((nx * 0.45 + ny * 0.82) * 38 - seed * 0.001) * Math.PI);
-  const polygonC = Math.sin(((nx * -0.72 + ny * 0.52) * 36 + 1.6) * Math.PI);
-  const saltCrack = Math.pow(clamp((Math.max(polygonA, polygonB, polygonC) + 1) / 2, 0, 1), 10) * saltPan;
-  const mirrorSheet = saltPan * smoothstep(0.18, 0.78, ny) * (0.5 + process.hydrologyCoupling * 0.5);
-  return (
-    -basin * relief * (0.08 + process.lowReliefBasin * 0.09) +
-    rim * relief * (0.04 + process.structuralControl * 0.05) -
-    mirrorSheet * relief * 0.022 +
-    saltCrack * relief * (0.01 + process.evaporiteCrust * 0.028)
-  );
-}
-
 function preconditionTerrain(height, n, params) {
   const copy = new Float32Array(height.length);
   const sizeM = (Number(params.mapSizeKm) || MAP_SIZE_KM) * 1000;
@@ -16487,11 +16976,19 @@ function computeSurfaceLayers(model, params, climate) {
 
     const coverBase = LAND_COVER[lc].cover;
     const climateCover = clamp((moisture * 0.68 + warmth * 0.38 - slope / 120), 0, 1);
+    // A salt crust, a dune field and a bare sandstone plain carry almost no cover, so the dedicated
+    // references suppress it by the landform that is actually there rather than by one blanket scale.
     const scenicExposure = params.scenicPreset === "yosemite_valley"
       ? smoothstep(18, 35, slope) * 0.78
       : params.scenicPreset === "mount_fuji"
         ? smoothstep(1900, 2750, h) * 0.96
-        : 0;
+        : params.scenicPreset === "salar_de_uyuni"
+          ? 1 - smoothstep(3720, 3880, h) * 0.9
+          : params.scenicPreset === "namib_sossusvlei"
+            ? smoothstep(660, 720, h) * 0.85
+            : params.scenicPreset === "monument_valley"
+              ? smoothstep(1700, 1900, h) * 0.55
+              : 0;
     const generatedVeg = clamp(coverBase * 0.62 + climateCover * 0.42, 0, 1) * (1 - scenicExposure);
     const importedVeg = external.vegetation?.[i];
     vegetation[i] = Number.isFinite(importedVeg)
@@ -16891,7 +17388,28 @@ function classifyClimate(tAnnual, pAnnual, elevation, latitude, shadow) {
   return 10;
 }
 
-function priorityFlood(height, n, seaLevel) {
+function resolvePlayaTerminal(model, params) {
+  if (landformForTerrain(params)?.id !== "evaporiteBasin" ||
+      model.externalLayers?.dem || model.externalLayers?.bathymetryDepth) return null;
+  const { height, n } = model;
+  let index = 0;
+  let boundaryLowerBoundM = Infinity;
+  for (let i = 0; i < height.length; i += 1) {
+    if (height[i] < height[index]) index = i;
+    if (i < n || i >= height.length - n || i % n === 0 || i % n === n - 1) {
+      boundaryLowerBoundM = Math.min(boundaryLowerBoundM, height[i]);
+    }
+  }
+  const elevationM = height[index];
+  // A perimeter below the floor can indicate a user-cut outlet. Require a complete rim bound.
+  if (!(elevationM > Number(params.seaLevel) && boundaryLowerBoundM > elevationM + EPSILON)) return null;
+  const x = index % n / (n - 1) - 0.5;
+  const y = Math.floor(index / n) / (n - 1) - 0.5;
+  if (Math.hypot(x, y) > 0.20) return null;
+  return { index, elevationM, boundaryLowerBoundM };
+}
+
+function priorityFlood(height, n, seaLevel, inlandTerminal) {
   const filled = new Float32Array(height.length);
   const closed = new Uint8Array(height.length);
   const heap = new MinHeap();
@@ -16900,6 +17418,8 @@ function priorityFlood(height, n, seaLevel) {
     filled[i] = elevation;
     heap.push(i, elevation);
   };
+
+  if (inlandTerminal !== undefined) pushCell(inlandTerminal, height[inlandTerminal]);
 
   for (let y = 0; y < n; y += 1) {
     for (let x = 0; x < n; x += 1) {
@@ -17180,7 +17700,8 @@ function computeAccumulation(model, params) {
     flowDivergence[i] = secondary >= 0 && secondaryFraction > 0.001 ? 2 : 1;
     flowAccumulation[primary] += sourceAccumulation * primaryFraction;
     discharge[primary] += sourceDischarge * primaryFraction;
-    if (secondary >= 0 && secondaryFraction > 0.001) {
+    // Every positive branch transports area and water, even when too small to display.
+    if (secondary >= 0 && secondaryFraction > 0) {
       flowAccumulation[secondary] += sourceAccumulation * secondaryFraction;
       discharge[secondary] += sourceDischarge * secondaryFraction;
     }
@@ -17384,6 +17905,7 @@ function computeHydraulicDiagnostics(model, params) {
 
   for (let i = 0; i < len; i += 1) {
     if (model.height[i] <= seaLevel) continue;
+    if (i === model.terminalBasin?.index) continue;
     const dinfReceiver = model.flowRouting === "dinf" ? model.dInfinityReceiver?.[i] ?? -1 : -1;
     const receiver = dinfReceiver >= 0 ? dinfReceiver : (model.receiver?.[i] ?? -1);
     const receiverDistanceCells =
@@ -18410,13 +18932,31 @@ function computeSubsurfaceVolume(model, params = {}) {
         }
         if (waterTableDepth < bedrockDepth * 0.12) waterTableDepth = Math.min(depthM * 0.94, Math.max(0.35, waterTableDepth));
       }
+      // The inference reads the column's evidence, not the layer's: of the ten terms in the reliability
+      // blend only the depth term varies between the layers of one column, and only the borehole interval
+      // flags vary in the observed support. Computing the column part once instead of per voxel is the
+      // same arithmetic evaluated 16,384 times rather than 131,072 at 128² with eight layers.
+      const controlHasWaterTable = Number.isFinite(columnControl?.waterTableDepthM);
+      const controlHasBedrock = Number.isFinite(columnControl?.bedrockDepthM);
+      const controlHasRisk = Number.isFinite(columnControl?.aquiferPotential) ||
+        Number.isFinite(columnControl?.fractureRisk) || Number.isFinite(columnControl?.liquefactionRisk);
+      let columnEvidenceMask = baseEvidenceMask;
+      if (controlHasWaterTable) columnEvidenceMask |= SUBSURFACE_EVIDENCE_FLAGS.boreholeWaterTable;
+      if (controlHasBedrock) columnEvidenceMask |= SUBSURFACE_EVIDENCE_FLAGS.boreholeBedrock;
+      const supportHead = surfaceInputSupport + controlProximity * 0.22 + (hasRasterWaterTable ? 0.16 : 0);
+      const supportControl = (controlHasWaterTable ? 0.16 : 0) + (controlHasBedrock ? 0.12 : 0) + (controlHasRisk ? 0.1 : 0);
+      const reliabilityBase = 0.28 + wetnessNorm * 0.1 + flowNorm * 0.08 + (1 - slopeNorm) * 0.08 +
+        clamp(ksat / 32, 0, 1) * 0.08 + controlProximity * 0.14 - complexity * 0.035;
       let storageMm = 0;
       let aquiferSum = 0;
       let fractureSum = 0;
       let liquefiableThicknessM = 0;
-      let columnObservedSum = 0;
-      let columnReliabilitySum = 0;
-      let columnEngineeringRiskSum = 0;
+      // Column aggregates are volume-weighted, which is what the ledger's own rules declare and what the
+      // column reasoning atlas computes: a 35 m layer and a 20 m layer do not describe a column equally.
+      let columnObservedWeighted = 0;
+      let columnReliabilityWeighted = 0;
+      let columnEngineeringRiskWeighted = 0;
+      let columnWeightM3 = 0;
       let columnAquiferVolume = 0;
       let columnHighRiskVolume = 0;
       let columnDominantRisk = 0;
@@ -18464,16 +19004,8 @@ function computeSubsurfaceVolume(model, params = {}) {
         const tempAtDepth = temp + centerDepth * 0.026;
         const aquifer = clamp(saturation * layerPorosity * clamp(Math.log1p(layerPermeability) / Math.log1p(28), 0, 1.2), 0, 1);
         const voxelIndex = layer * columnCellCount + columnIndex;
-        let evidenceMask = baseEvidenceMask;
-        let observedSupport = surfaceInputSupport + controlProximity * 0.22 + (hasRasterWaterTable ? 0.16 : 0);
-        if (Number.isFinite(columnControl?.waterTableDepthM)) {
-          evidenceMask |= SUBSURFACE_EVIDENCE_FLAGS.boreholeWaterTable;
-          observedSupport += 0.16;
-        }
-        if (Number.isFinite(columnControl?.bedrockDepthM)) {
-          evidenceMask |= SUBSURFACE_EVIDENCE_FLAGS.boreholeBedrock;
-          observedSupport += 0.12;
-        }
+        let evidenceMask = columnEvidenceMask;
+        let observedSupport = supportHead + supportControl;
         if (observedInterval?.lithologyCode > 0) {
           evidenceMask |= SUBSURFACE_EVIDENCE_FLAGS.boreholeLithology;
           observedSupport += 0.22;
@@ -18482,13 +19014,9 @@ function computeSubsurfaceVolume(model, params = {}) {
           evidenceMask |= SUBSURFACE_EVIDENCE_FLAGS.boreholeHydraulicProperties;
           observedSupport += 0.18;
         }
-        if (Number.isFinite(columnControl?.aquiferPotential) || Number.isFinite(columnControl?.fractureRisk) || Number.isFinite(columnControl?.liquefactionRisk)) {
-          observedSupport += 0.1;
-        }
         observedSupport = clamp(observedSupport, 0, 1);
         const inferenceReliability = clamp(
-          0.28 + wetnessNorm * 0.1 + flowNorm * 0.08 + (1 - slopeNorm) * 0.08 + clamp(ksat / 32, 0, 1) * 0.08 +
-            (1 - depthFactor) * 0.04 + controlProximity * 0.14 + observedSupport * 0.28 - complexity * 0.035,
+          reliabilityBase + (1 - depthFactor) * 0.04 + observedSupport * 0.28,
           0,
           1
         );
@@ -18549,9 +19077,13 @@ function computeSubsurfaceVolume(model, params = {}) {
         if ((lithology === 1 || lithology === 2 || lithology === 3) && saturation > 0.72 && slopeNorm < 0.42) {
           liquefiableThicknessM += thickness * saturation;
         }
-        columnObservedSum += observedSupport;
-        columnReliabilitySum += inferenceReliability;
-        columnEngineeringRiskSum += voxelRisk;
+        // Weighted by the stored voxel volume, which is the same number the atlas reads back, so the two
+        // aggregations of one column agree exactly rather than approximately.
+        const voxelWeightM3 = voxelGrossVolumeM3[voxelIndex];
+        columnObservedWeighted += observedSupport * voxelWeightM3;
+        columnReliabilityWeighted += inferenceReliability * voxelWeightM3;
+        columnEngineeringRiskWeighted += voxelRisk * voxelWeightM3;
+        columnWeightM3 += voxelWeightM3;
         columnAquiferVolume += aquifer > 0.28 ? storageM3 : 0;
         if (voxelRisk > 0.62) columnHighRiskVolume += thickness * cellAreaM2;
         if (voxelRisk > columnDominantRiskScore) {
@@ -18583,9 +19115,12 @@ function computeSubsurfaceVolume(model, params = {}) {
         acc.aquiferPotential += aquifer;
       }
 
-      columnVoxelObservedSupport[columnIndex] = columnObservedSum / Math.max(1, layerCount);
-      columnInferenceReliability[columnIndex] = columnReliabilitySum / Math.max(1, layerCount);
-      columnEngineeringRisk[columnIndex] = columnEngineeringRiskSum / Math.max(1, layerCount);
+      // The atlas divides its volume-weighted sums by max(1, gross volume) in the same layer order, so the
+      // same divisor is used here: the stored column aggregate and the exported one are one number.
+      const columnDivisor = Math.max(1, columnWeightM3);
+      columnVoxelObservedSupport[columnIndex] = columnObservedWeighted / columnDivisor;
+      columnInferenceReliability[columnIndex] = columnReliabilityWeighted / columnDivisor;
+      columnEngineeringRisk[columnIndex] = columnEngineeringRiskWeighted / columnDivisor;
       columnAquiferVolumeM3[columnIndex] = columnAquiferVolume;
       columnHighRiskVolumeM3[columnIndex] = columnHighRiskVolume;
       columnMaterialClassCode[columnIndex] = dominantSubsurfaceMaterialClass(materialThickness);
@@ -19454,6 +19989,9 @@ function computeStats(model, params) {
   let highDepositionCells = 0;
   let maxFlowAccumulation = 0;
   let maxDischargeAnnualM3 = 0;
+  let boundaryRunoffAnnualM3 = 0;
+  let boundaryCatchmentKm2 = 0;
+  const terminal = model.terminalBasin;
   let landCells = 0;
   const cellAreaKm2 = modelCellSupportAreaKm2(model);
   const cellAreaM2 = cellAreaKm2 * 1_000_000;
@@ -19489,6 +20027,11 @@ function computeStats(model, params) {
     maxElevation = Math.max(maxElevation, model.height[i]);
     maxFlowAccumulation = Math.max(maxFlowAccumulation, model.flowAccumulation[i]);
     maxDischargeAnnualM3 = Math.max(maxDischargeAnnualM3, model.discharge[i] || 0);
+    if (terminal && i !== terminal.index && model.flowDivergence[i] === 0 &&
+        (i < model.n || i >= model.height.length - model.n || i % model.n === 0 || i % model.n === model.n - 1)) {
+      boundaryRunoffAnnualM3 += model.discharge[i];
+      boundaryCatchmentKm2 += model.flowAccumulation[i];
+    }
     if (model.height[i] > Number(params.seaLevel)) {
       landCells += 1;
       meanElevation += model.height[i];
@@ -19627,8 +20170,8 @@ function computeStats(model, params) {
     infrastructureDemandRequestedVolumeM3,
     infrastructureUnmetDemandVolumeM3,
     infrastructureStorageCapacityM3,
-    outletCatchmentAreaKm2: maxFlowAccumulation,
-    outletRunoffAnnualM3: maxDischargeAnnualM3
+    outletCatchmentAreaKm2: terminal ? boundaryCatchmentKm2 : maxFlowAccumulation,
+    outletRunoffAnnualM3: terminal ? boundaryRunoffAnnualM3 : maxDischargeAnnualM3
   });
   const subsurfaceStats = model.subsurface?.stats || null;
   const infrastructureBudget = model.infrastructureInfluence
@@ -19753,6 +20296,15 @@ function computeStats(model, params) {
     },
     maxFlowAccumulation,
     maxDischargeAnnualM3,
+    ...(terminal ? {
+      terminalBasin: {
+        ...terminal,
+        contributingAreaKm2: model.flowAccumulation[terminal.index],
+        inflowAnnualM3: model.discharge[terminal.index],
+        boundaryRunoffAnnualM3,
+        boundaryCatchmentKm2
+      }
+    } : {}),
     waterBudget,
     subsurface: model.subsurface
       ? {

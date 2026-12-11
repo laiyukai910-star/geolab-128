@@ -1,4 +1,4 @@
-export type RenderDetailQuality = "high" | "ultra" | "exhaustive";
+export type RenderDetailQuality = "high" | "ultra" | "exhaustive" | "closeup";
 
 export type ProceduralMaterialClass =
   | "mineral"
@@ -79,23 +79,29 @@ const ULTRA_FACILITY_TYPES = Object.freeze([
   "tunnel_portal", "metro_station"
 ]);
 
+// Wood, turf and woven screen are plant or textile surfaces, not concrete: a rail sleeper was taking
+// the masonry profile and drawing mortar joints across a timber, and a stadium field was drawing them
+// across grass.
 const ORGANIC_KINDS = new Set([
   "fluted-trunk", "broadleaf-canopy", "layered-conifer", "irregular-shrub", "understory-cluster",
   "reed-cluster", "crop-row", "crossed-grass", "roof-garden", "garden-court", "bioswale",
-  "firebreak-strip"
+  "firebreak-strip", "rail-sleeper", "stadium-field", "windbreak-screen", "market-awning"
 ]);
 
 const WATER_KINDS = new Set(["rippled-water", "wetland-ribbon"]);
-const GLASS_KINDS = new Set(["curtain-wall", "greenhouse-bay", "observatory-dome"]);
+// A dome is a painted steel or composite shell with one slit, not a glazed facade: the glass profile
+// gave it a mirror clearcoat it does not have.
+const GLASS_KINDS = new Set(["curtain-wall", "greenhouse-bay"]);
+// A roof is fired clay, slate or shingle rather than a wall, so it takes the matte mineral profile.
 const MINERAL_KINDS = new Set([
   "fractured-rock", "talus-cluster", "snow-drift", "stone-retaining-wall", "quarry-bench",
-  "levee", "canal-bank"
+  "levee", "canal-bank", "hipped-roof"
 ]);
 const METAL_KINDS = new Set([
   "facade-fin", "antenna-array", "sensor-mast", "streetlight", "railing", "rail-profile",
   "solar-panel-frame", "solar-rack", "turbine-blade", "tapered-mast", "process-tank",
   "water-tower-tank", "truss-tower", "telescope-mount", "braided-cable", "crane-tower",
-  "crane-boom", "electrical-gantry", "louver-screen", "cooling-rack", "sluice-gate"
+  "crane-boom", "electrical-gantry", "louver-screen", "cooling-rack", "sluice-gate", "observatory-dome"
 ]);
 const TECHNICAL_KINDS = new Set([
   "placement-beacon", "service-sign", "gauge-board", "beveled-marking", "helipad",
@@ -114,6 +120,13 @@ const QUALITY_PROFILES: Record<RenderDetailQuality, ProceduralDetailProfile> = {
   exhaustive: {
     quality: "exhaustive", radial: 40, curve: 32, lobes: 16, bars: 20,
     repetitions: 22, surfaceSegments: 40, organicSubdivision: 3, bevelSegments: 5
+  },
+  // One rung above `exhaustive`, for a model inspected at close range in the studio viewer. Every field
+  // keeps the same spacing the earlier rungs use, so a kind that derived a count from a profile field is
+  // finer here for the same reason it was finer at exhaustive, rather than by a bespoke number.
+  closeup: {
+    quality: "closeup", radial: 64, curve: 48, lobes: 24, bars: 30,
+    repetitions: 32, surfaceSegments: 64, organicSubdivision: 4, bevelSegments: 8
   }
 };
 
@@ -153,7 +166,7 @@ function material(
 }
 
 export function normalizeRenderDetailQuality(value: unknown): RenderDetailQuality {
-  return value === "high" || value === "exhaustive" ? value : "ultra";
+  return value === "high" || value === "exhaustive" || value === "closeup" ? value : "ultra";
 }
 
 export function proceduralDetailProfile(value: unknown): ProceduralDetailProfile {
@@ -162,20 +175,23 @@ export function proceduralDetailProfile(value: unknown): ProceduralDetailProfile
 
 export function foliageDetailProfile(value: unknown): { maximumDetail: number; pixelThreshold: number } {
   const quality = normalizeRenderDetailQuality(value);
-  return quality === "exhaustive" ? { maximumDetail: 384, pixelThreshold: 10 }
-    : quality === "ultra" ? { maximumDetail: 256, pixelThreshold: 12 }
-      : { maximumDetail: 128, pixelThreshold: 16 };
+  return quality === "closeup" ? { maximumDetail: 512, pixelThreshold: 8 }
+    : quality === "exhaustive" ? { maximumDetail: 384, pixelThreshold: 10 }
+      : quality === "ultra" ? { maximumDetail: 256, pixelThreshold: 12 }
+        : { maximumDetail: 128, pixelThreshold: 16 };
 }
 
 export function createRenderDetailBudgetPlan(input: DetailBudgetInput = {}): DetailBudgetPlan {
   const resolution = Math.max(1, Math.round(Number(input.n ?? input.resolution ?? 256) || 256));
   const quality = normalizeRenderDetailQuality(input.renderDetailQuality);
   const scale = adaptiveResolutionScale(resolution);
-  const profile = quality === "exhaustive"
-    ? { multiplier: 6, subsurface: 224, terrain: 560, vegetation: 480, hazard: 320 }
-    : quality === "ultra"
-      ? { multiplier: 2.75, subsurface: 144, terrain: 360, vegetation: 300, hazard: 208 }
-      : { multiplier: 1.2, subsurface: 84, terrain: 224, vegetation: 168, hazard: 112 };
+  const profile = quality === "closeup"
+    ? { multiplier: 10, subsurface: 288, terrain: 720, vegetation: 620, hazard: 416 }
+    : quality === "exhaustive"
+      ? { multiplier: 6, subsurface: 224, terrain: 560, vegetation: 480, hazard: 320 }
+      : quality === "ultra"
+        ? { multiplier: 2.75, subsurface: 144, terrain: 360, vegetation: 300, hazard: 208 }
+        : { multiplier: 1.2, subsurface: 84, terrain: 224, vegetation: 168, hazard: 112 };
   return {
     mode: `typed-adaptive-asset-budget-${quality}-v${ASSET_PIPELINE_SCHEMA_VERSION}`,
     quality,
@@ -194,7 +210,7 @@ export function createRenderDetailBudgetPlan(input: DetailBudgetInput = {}): Det
 
 export function block3DRendererFacilityTypes(value: unknown): readonly string[] | null {
   const quality = normalizeRenderDetailQuality(value);
-  if (quality === "exhaustive") return null;
+  if (quality === "exhaustive" || quality === "closeup") return null;
   return quality === "high" ? HIGH_FACILITY_TYPES : ULTRA_FACILITY_TYPES;
 }
 

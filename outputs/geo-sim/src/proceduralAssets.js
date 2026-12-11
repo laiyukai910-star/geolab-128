@@ -9,6 +9,7 @@ import {
   proceduralDetailProfile,
   proceduralMaterialClass
 } from "./assetPipeline.js";
+import { DETAIL_GAIN_LADDER, detailAt, detailCount, detailRadial } from "./assetDetail.js";
 
 const SEMANTIC_ASSET_KIND = new Map([
   ["隧道衬砌入口", "tunnel-portal"], ["地下管廊构筑", "utility-gallery"],
@@ -74,6 +75,18 @@ export const PROCEDURAL_ASSET_KINDS = Object.freeze(Array.from(new Set([
 
 export function semanticAssetKind(label) {
   return SEMANTIC_ASSET_KIND.get(label) || null;
+}
+
+/**
+ * Whether a kind names a real asset family and should therefore carry a surface finish.
+ *
+ * This has to accept every slug the pipeline can emit, including one-word ones: an earlier test asked
+ * for a hyphen, so `levee`, `bioswale`, `streetlight`, `railing`, `portico` and `helipad` silently
+ * kept a flat material. Diagnostic overlay batches are named in Chinese and stay unmatched, which is
+ * the behaviour the test was originally there to protect.
+ */
+export function supportsAssetSurfaceFinish(kind) {
+  return /^[a-z][a-z0-9-]*$/.test(String(kind ?? ""));
 }
 
 export function createSemanticAssetGeometry(label, quality = "ultra", variant = 0, structure = null) {
@@ -258,9 +271,13 @@ function detail(quality) {
   return proceduralDetailProfile(quality);
 }
 
-function qualityCount(quality, high, ultra, exhaustive) {
-  return quality === "exhaustive" ? exhaustive : quality === "ultra" ? ultra : high;
-}
+// The tier-to-count mapping is one contract (src/assetDetail.js).
+
+// Thin rods — railing bars, stay wires, stalk stubs, downpipes — cover a few pixels, so their radial
+// count refines at half the rate of a part the camera reads a silhouette from. They used to be written as
+// a literal 5 to 9 segments, which meant no tier could refine them at all; the floor of 6 is where a
+// cylinder stops reading as a polygon.
+// Thin rods take half the silhouette rate; that convention lives in the contract.
 
 function createSetbackTowerGeometry(quality) {
   return createFacilityGeometry("setback-tower", quality);
@@ -291,7 +308,7 @@ function createLandmarkGeometry(quality) {
 }
 
 function createFracturedRockGeometry(quality, structure = null) {
-  const count = qualityCount(quality, 5, 8, 13);
+  const count = detailCount(quality, 5, 8, 13);
   const parts = [];
   for (let i = 0; i < count; i += 1) {
     const geometry = jointedStoneGeometry(quality, 0.14 + i * 0.37, structure);
@@ -302,7 +319,7 @@ function createFracturedRockGeometry(quality, structure = null) {
 }
 
 function createTalusGeometry(quality, structure = null) {
-  const count = qualityCount(quality, 7, 12, 20);
+  const count = detailCount(quality, 7, 12, 20);
   const parts = [];
   for (let i = 0; i < count; i += 1) {
     const a = i * 2.17;
@@ -322,7 +339,7 @@ function createTalusGeometry(quality, structure = null) {
  * Without structure it falls back to an isotropic three-set cut, which is the neutral case.
  */
 function jointedStoneGeometry(quality, phase, structure = null) {
-  const segments = qualityCount(quality, 20, 32, 48);
+  const segments = detailCount(quality, 20, 32, 48);
   const geometry = new THREE.SphereGeometry(0.5, segments, segments / 2);
   const position = geometry.getAttribute("position");
   const colors = new Float32Array(position.count * 3);
@@ -377,7 +394,7 @@ function fitMineralBounds(geometry) {
 }
 
 function createSnowDriftGeometry(quality) {
-  const segments = qualityCount(quality, 24, 40, 64);
+  const segments = detailCount(quality, 24, 40, 64);
   const geometry = new THREE.SphereGeometry(0.5, segments, segments / 2);
   const position = geometry.getAttribute("position");
   const colors = new Float32Array(position.count * 3);
@@ -409,31 +426,31 @@ function createFlutedTrunkGeometry(quality) {
 }
 
 function createShrubGeometry(quality, understory) {
-  const count = understory ? 7 : detail(quality).lobes;
+  const count = understory ? detailCount(quality, 5, 7, 10) : detail(quality).lobes;
   const parts = [];
   for (let i = 0; i < count; i += 1) {
     const a = i * 2.13;
-    parts.push(part(deformedPolyhedron("high", i * 1.7), [Math.cos(a) * 0.25, -0.14 + (i % 3) * 0.08, Math.sin(a) * 0.25], [0.42, understory ? 0.27 : 0.38, 0.44]));
+    parts.push(part(deformedPolyhedron(quality, i * 1.7), [Math.cos(a) * 0.25, -0.14 + (i % 3) * 0.08, Math.sin(a) * 0.25], [0.42, understory ? 0.27 : 0.38, 0.44]));
   }
   return mergeAssembly(parts);
 }
 
 function createReedGeometry(quality) {
   const d = detail(quality);
-  const count = qualityCount(quality, 10, 16, 26);
+  const count = detailCount(quality, 10, 16, 26);
   const parts = [];
   for (let i = 0; i < count; i += 1) {
     const a = i * 2.399;
     const r = 0.08 + (i % 4) * 0.07;
     const h = 0.65 + (i % 5) * 0.08;
-    parts.push(part(new THREE.CylinderGeometry(0.018, 0.025, 1, 5), [Math.cos(a) * r, -0.5 + h / 2, Math.sin(a) * r], [1, h, 1], [0.04 * Math.sin(a), 0, 0.05 * Math.cos(a)]));
+    parts.push(part(new THREE.CylinderGeometry(0.018, 0.025, 1, detailRadial(quality, "rod")), [Math.cos(a) * r, -0.5 + h / 2, Math.sin(a) * r], [1, h, 1], [0.04 * Math.sin(a), 0, 0.05 * Math.cos(a)]));
     parts.push(part(new THREE.SphereGeometry(0.5, 6, 4), [Math.cos(a) * r, -0.5 + h + 0.08, Math.sin(a) * r], [0.055, 0.16, 0.055], [0, a, 0.12]));
   }
   return mergeAssembly(parts);
 }
 
 function createCropRowGeometry(quality) {
-  const rows = qualityCount(quality, 5, 8, 14);
+  const rows = detailCount(quality, 5, 8, 14);
   const parts = [];
   for (let i = 0; i < rows; i += 1) {
     const z = -0.42 + i * (0.84 / Math.max(1, rows - 1));
@@ -447,7 +464,7 @@ function createCropRowGeometry(quality) {
 }
 
 function createGrassGeometry(quality) {
-  const blades = qualityCount(quality, 8, 14, 24);
+  const blades = detailCount(quality, 8, 14, 24);
   const parts = [];
   for (let i = 0; i < blades; i += 1) {
     const a = i * 2.399;
@@ -469,7 +486,7 @@ function createArchitecturalCrown(quality) {
 }
 
 function createFacadeBand(quality, vertical) {
-  const count = qualityCount(quality, 6, 10, 16);
+  const count = detailCount(quality, 6, 10, 16);
   const parts = [part(chamferedBox(quality), [0, 0, 0], [1, 0.08, 0.16])];
   for (let i = 0; i < count; i += 1) {
     const t = -0.44 + i * 0.88 / Math.max(1, count - 1);
@@ -481,7 +498,7 @@ function createFacadeBand(quality, vertical) {
 }
 
 function createCurtainWall(quality) {
-  const count = qualityCount(quality, 5, 9, 15);
+  const count = detailCount(quality, 5, 9, 15);
   const parts = [part(new THREE.BoxGeometry(1, 1, 1), [0, 0, -0.02], [1, 1, 0.05])];
   for (let i = 0; i <= count; i += 1) {
     const p = -0.5 + i / count;
@@ -497,7 +514,7 @@ function createBalconyGeometry(quality) {
   parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, 0.05, 0.4], [1, 0.07, 0.05]));
   for (let i = 0; i < bars; i += 1) {
     const x = -0.44 + i * 0.88 / Math.max(1, bars - 1);
-    parts.push(part(new THREE.CylinderGeometry(0.025, 0.025, 1, 5), [x, -0.17, 0.4], [1, 0.45, 1]));
+    parts.push(part(new THREE.CylinderGeometry(0.025, 0.025, 1, detailRadial(quality, "rod")), [x, -0.17, 0.4], [1, 0.45, 1]));
   }
   return mergeAssembly(parts);
 }
@@ -505,8 +522,8 @@ function createBalconyGeometry(quality) {
 function createEntranceCanopy(quality) {
   return mergeAssembly([
     part(curvedRibbon(quality, 0.12), [0, 0.18, 0], [1, 0.32, 1]),
-    part(new THREE.CylinderGeometry(0.035, 0.045, 1, 6), [-0.36, -0.2, -0.28], [1, 0.78, 1]),
-    part(new THREE.CylinderGeometry(0.035, 0.045, 1, 6), [0.36, -0.2, -0.28], [1, 0.78, 1]),
+    part(new THREE.CylinderGeometry(0.035, 0.045, 1, detailRadial(quality, "rod")), [-0.36, -0.2, -0.28], [1, 0.78, 1]),
+    part(new THREE.CylinderGeometry(0.035, 0.045, 1, detailRadial(quality, "rod")), [0.36, -0.2, -0.28], [1, 0.78, 1]),
     part(new THREE.BoxGeometry(1, 1, 1), [0, 0.23, 0.42], [0.84, 0.09, 0.12])
   ]);
 }
@@ -523,10 +540,10 @@ function createRooftopPlant(quality) {
 
 function createAntennaArray(quality) {
   const d = detail(quality);
-  const parts = [part(new THREE.CylinderGeometry(0.04, 0.07, 1, 7), [0, 0, 0])];
+  const parts = [part(new THREE.CylinderGeometry(0.04, 0.07, 1, detailRadial(quality, "rod")), [0, 0, 0])];
   for (let i = 0; i < 5; i += 1) {
     const y = -0.25 + i * 0.16;
-    parts.push(part(new THREE.CylinderGeometry(0.018, 0.018, 0.55, 5), [0, y, 0], [1, 1, 1], [0, 0, Math.PI / 2]));
+    parts.push(part(new THREE.CylinderGeometry(0.018, 0.018, 0.55, detailRadial(quality, "rod")), [0, y, 0], [1, 1, 1], [0, 0, Math.PI / 2]));
   }
   parts.push(part(new THREE.SphereGeometry(0.26, d.radial, Math.ceil(d.radial / 2), 0, Math.PI * 2, 0, Math.PI / 2), [0, 0.18, 0.05], [1, 0.38, 0.34], [Math.PI / 2, 0, 0]));
   return mergeAssembly(parts);
@@ -534,7 +551,7 @@ function createAntennaArray(quality) {
 
 function createSensorMast(quality) {
   return mergeAssembly([
-    part(new THREE.CylinderGeometry(0.035, 0.06, 1, 7), [0, 0, 0]),
+    part(new THREE.CylinderGeometry(0.035, 0.06, 1, detailRadial(quality, "rod")), [0, 0, 0]),
     part(new THREE.BoxGeometry(1, 1, 1), [0.14, 0.18, 0], [0.26, 0.18, 0.18]),
     part(new THREE.CylinderGeometry(0.16, 0.16, 0.08, detail(quality).radial), [0, 0.42, 0], [1, 1, 1], [Math.PI / 2, 0, 0]),
     part(new THREE.ConeGeometry(0.08, 0.2, 6), [0, 0.48, 0])
@@ -562,7 +579,7 @@ function createCrownedRoad(quality) {
 function createStreetlight(quality) {
   const d = detail(quality);
   return mergeAssembly([
-    part(new THREE.CylinderGeometry(0.035, 0.07, 1, 7), [0, -0.06, 0], [1, 0.88, 1]),
+    part(new THREE.CylinderGeometry(0.035, 0.07, 1, detailRadial(quality, "rod")), [0, -0.06, 0], [1, 0.88, 1]),
     part(curvedTube([[0, 0.34, 0], [0.04, 0.47, 0], [0.25, 0.47, 0]], 0.035, d.curve)),
     part(chamferedBox(quality), [0.32, 0.43, 0], [0.24, 0.09, 0.18]),
     part(new THREE.CylinderGeometry(0.12, 0.16, 0.08, d.radial), [0, -0.49, 0])
@@ -575,23 +592,33 @@ function createBridgePier(quality) {
 
 function createRailing(quality) {
   const bars = detail(quality).bars;
-  const parts = [part(new THREE.CylinderGeometry(0.025, 0.025, 1, 5), [0, 0.42, 0], [1, 1, 1], [0, 0, Math.PI / 2])];
+  const parts = [part(new THREE.CylinderGeometry(0.025, 0.025, 1, detailRadial(quality, "rod")), [0, 0.42, 0], [1, 1, 1], [0, 0, Math.PI / 2])];
   for (let i = 0; i < bars; i += 1) {
     const x = -0.46 + i * 0.92 / Math.max(1, bars - 1);
-    parts.push(part(new THREE.CylinderGeometry(0.022, 0.027, 1, 5), [x, -0.02, 0], [1, 0.88, 1]));
+    parts.push(part(new THREE.CylinderGeometry(0.022, 0.027, 1, detailRadial(quality, "rod")), [x, -0.02, 0], [1, 0.88, 1]));
   }
   parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, -0.47, 0], [1, 0.08, 0.16]));
   return mergeAssembly(parts);
 }
 
+// A rail section is a foot, a web and a head with a rounded running surface. It used to be three boxes per
+// rail plus a base slab that only appeared above the lowest tier, so the tier changed the part count rather
+// than the precision. The head is sampled as an arc now, and the tier decides how many chords it gets.
+function railSectionGeometry(quality) {
+  const headSteps = detailCount(quality, 4, 7, 12);
+  const points = [[-0.09, -0.3], [0.09, -0.3], [0.09, -0.25], [0.05, -0.17], [0.05, 0.14]];
+  for (let i = 1; i <= headSteps; i += 1) {
+    const a = Math.PI * (i / (headSteps + 1));
+    points.push([0.045 * Math.cos(a), 0.14 + 0.16 * Math.sin(a)]);
+  }
+  points.push([-0.05, 0.14], [-0.05, -0.17], [-0.09, -0.25]);
+  return extrudedShape(points, 1, quality);
+}
+
 function createRailProfile(quality) {
   const parts = [];
-  for (const x of [-0.3, 0.3]) {
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0.24, 0], [0.13, 0.12, 1]));
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0, 0], [0.055, 0.36, 1]));
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, -0.24, 0], [0.18, 0.12, 1]));
-  }
-  if (quality !== "high") parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, -0.38, 0], [1, 0.08, 1]));
+  for (const x of [-0.3, 0.3]) parts.push(part(railSectionGeometry(quality), [x, 0, 0]));
+  parts.push(part(chamferedBox(quality), [0, -0.38, 0], [1, 0.08, 1]));
   return mergeAssembly(parts);
 }
 
@@ -603,19 +630,26 @@ function createRailSleeper(quality) {
   ]);
 }
 
+// A graded bank is a wedge, and a wedge has no curvature to refine — but its edges and crest do, and those
+// were two triangles of raw geometry that no tier could touch. Drawn as an extruded section the same
+// silhouette picks up the tier's chamfer and cap resolution, and the base slab is chamfered with it.
+function bankWedgeGeometry(quality) {
+  return extrudedShape([[-0.5, -0.5], [0.5, -0.5], [0.28, 0.5], [-0.28, 0.5]], 1, quality);
+}
+
 function createCanalBank(quality) {
   return mergeAssembly([
-    part(wedgeGeometry(), [-0.34, 0, 0], [0.34, 1, 1], [0, 0, Math.PI]),
-    part(wedgeGeometry(), [0.34, 0, 0], [0.34, 1, 1]),
-    part(new THREE.BoxGeometry(1, 1, 1), [0, -0.42, 0], [0.42, 0.12, 1])
+    part(bankWedgeGeometry(quality), [-0.34, 0, 0], [0.34, 1, 1], [0, 0, Math.PI]),
+    part(bankWedgeGeometry(quality), [0.34, 0, 0], [0.34, 1, 1]),
+    part(chamferedBox(quality), [0, -0.42, 0], [0.42, 0.12, 1])
   ]);
 }
 
 function createLevee(quality) {
   const parts = [part(trapezoidPrism(), [0, 0, 0])];
-  const stones = qualityCount(quality, 5, 9, 15);
+  const stones = detailCount(quality, 5, 9, 15);
   for (let i = 0; i < stones; i += 1) {
-    parts.push(part(deformedPolyhedron("high", i), [-0.36 + i * 0.72 / Math.max(1, stones - 1), -0.2 + (i % 2) * 0.12, 0.42], [0.12, 0.1, 0.08]));
+    parts.push(part(deformedPolyhedron(quality, i), [-0.36 + i * 0.72 / Math.max(1, stones - 1), -0.2 + (i % 2) * 0.12, 0.42], [0.12, 0.1, 0.08]));
   }
   return mergeAssembly(parts);
 }
@@ -631,13 +665,13 @@ function createSpillway(quality) {
 function createSluiceGate(quality) {
   const parts = [part(chamferedBox(quality), [0, -0.06, 0], [0.72, 0.72, 0.18])];
   for (const x of [-0.42, 0.42]) parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0, 0], [0.12, 1, 0.28]));
-  parts.push(part(new THREE.CylinderGeometry(0.04, 0.04, 1, 6), [0, 0.36, 0], [1, 0.85, 1], [0, 0, Math.PI / 2]));
+  parts.push(part(new THREE.CylinderGeometry(0.04, 0.04, 1, detailRadial(quality, "rod")), [0, 0.36, 0], [1, 0.85, 1], [0, 0, Math.PI / 2]));
   parts.push(part(new THREE.CylinderGeometry(0.16, 0.16, 0.08, detail(quality).radial), [0, 0.36, 0]));
   return mergeAssembly(parts);
 }
 
 function createGroovedRunway(quality) {
-  const grooves = qualityCount(quality, 7, 12, 20);
+  const grooves = detailCount(quality, 7, 12, 20);
   const parts = [part(chamferedBox(quality), [0, 0, 0], [1, 0.16, 1])];
   for (let i = 0; i < grooves; i += 1) {
     const x = -0.44 + i * 0.88 / Math.max(1, grooves - 1);
@@ -650,13 +684,22 @@ function createSolarPanel(quality) {
   return createFacilityGeometry("solar-panel-frame", quality);
 }
 
+// Nine raw boxes that no tier could refine: the posts, the rail and the cross-braces are chamfered now, and
+// the bracing count scales with the tier, because a rack read in close-up is mostly its bracing.
 function createSolarRack(quality) {
   const parts = [];
   for (const x of [-0.38, 0, 0.38]) {
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, -0.08, -0.18], [0.05, 0.78, 0.05], [0, 0, 0.25]));
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, -0.15, 0.18], [0.05, 0.58, 0.05], [0, 0, -0.32]));
+    parts.push(part(chamferedBox(quality), [x, -0.08, -0.18], [0.05, 0.78, 0.05], [0, 0, 0.25]));
+    parts.push(part(chamferedBox(quality), [x, -0.15, 0.18], [0.05, 0.58, 0.05], [0, 0, -0.32]));
   }
-  parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, 0.28, 0], [1, 0.06, 0.08]));
+  parts.push(part(chamferedBox(quality), [0, 0.28, 0], [1, 0.06, 0.08]));
+  const braces = detailCount(quality, 2, 3, 5);
+  for (let i = 0; i < braces; i += 1) {
+    const t = braces === 1 ? 0.5 : i / (braces - 1);
+    // Kept inside the rack's own footprint: every procedural asset is placed as a unit box, so a brace that
+    // reached past the posts would enlarge the rack rather than detail it.
+    parts.push(part(chamferedBox(quality), [-0.3 + t * 0.6, -0.06, 0], [0.03, 0.34, 0.03], [0, 0, Math.PI / 4]));
+  }
   return mergeAssembly(parts);
 }
 
@@ -683,7 +726,7 @@ function createProcessTank(quality, elevated) {
   for (let i = 0; i < 3; i += 1) parts.push(part(new THREE.TorusGeometry(0.4, 0.02, 5, d.radial), [0, -0.25 + i * 0.25, 0], [1, 1, 1], [Math.PI / 2, 0, 0]));
   if (elevated) {
     for (const [x, z] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) {
-      parts.push(part(new THREE.CylinderGeometry(0.035, 0.045, 1, 6), [x, -0.25, z], [1, 0.5, 1]));
+      parts.push(part(new THREE.CylinderGeometry(0.035, 0.045, 1, detailRadial(quality, "rod")), [x, -0.25, z], [1, 0.5, 1]));
     }
   }
   return mergeAssembly(parts);
@@ -714,7 +757,7 @@ function createRoofGarden(quality) {
   const parts = [part(chamferedBox(quality), [0, -0.42, 0], [1, 0.1, 1])];
   for (let i = 0; i < 7; i += 1) {
     const a = i * 2.399;
-    parts.push(part(deformedPolyhedron("high", i), [Math.cos(a) * 0.3, -0.2 + (i % 2) * 0.06, Math.sin(a) * 0.3], [0.18, 0.16, 0.18]));
+    parts.push(part(deformedPolyhedron(quality, i), [Math.cos(a) * 0.3, -0.2 + (i % 2) * 0.06, Math.sin(a) * 0.3], [0.18, 0.16, 0.18]));
   }
   parts.push(part(curvedRibbon(quality, 0.06), [0, -0.28, 0], [0.75, 0.2, 0.75]));
   return mergeAssembly(parts);
@@ -731,13 +774,13 @@ function createServiceCore(quality) {
 
 function createPortico(quality) {
   const parts = [part(chamferedBox(quality), [0, 0.38, 0], [1, 0.18, 0.82])];
-  for (const x of [-0.4, -0.13, 0.13, 0.4]) parts.push(part(new THREE.CylinderGeometry(0.045, 0.06, 1, 8), [x, -0.08, 0], [1, 0.82, 1]));
+  for (const x of [-0.4, -0.13, 0.13, 0.4]) parts.push(part(new THREE.CylinderGeometry(0.045, 0.06, 1, detailRadial(quality, "rod")), [x, -0.08, 0], [1, 0.82, 1]));
   parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, -0.48, 0], [1, 0.08, 0.9]));
   return mergeAssembly(parts);
 }
 
 function createLouverScreen(quality) {
-  const bars = qualityCount(quality, 8, 14, 22);
+  const bars = detailCount(quality, 8, 14, 22);
   const parts = [];
   for (let i = 0; i < bars; i += 1) {
     const y = -0.45 + i * 0.9 / Math.max(1, bars - 1);
@@ -763,18 +806,18 @@ function createGreenhouseBay(quality) {
 }
 
 function createMarketAwning(quality) {
-  const ribs = qualityCount(quality, 6, 10, 16);
+  const ribs = detailCount(quality, 6, 10, 16);
   const parts = [part(curvedRibbon(quality, 0.1), [0, 0.16, 0], [1, 0.4, 1], [0.12, 0, 0])];
   for (let i = 0; i < ribs; i += 1) {
     const x = -0.46 + i * 0.92 / Math.max(1, ribs - 1);
     parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0.17, 0], [0.025, 0.08, 1], [0.12, 0, 0]));
   }
-  for (const x of [-0.42, 0.42]) parts.push(part(new THREE.CylinderGeometry(0.03, 0.04, 1, 6), [x, -0.2, -0.36], [1, 0.62, 1]));
+  for (const x of [-0.42, 0.42]) parts.push(part(new THREE.CylinderGeometry(0.03, 0.04, 1, detailRadial(quality, "rod")), [x, -0.2, -0.36], [1, 0.62, 1]));
   return mergeAssembly(parts);
 }
 
 function createRetainingWall(quality) {
-  const courses = qualityCount(quality, 5, 10, 16);
+  const courses = detailCount(quality, 5, 10, 16);
   const parts = [part(wedgeGeometry(), [0, 0, 0], [1, 1, 0.7], [0, Math.PI / 2, 0])];
   for (let y = 0; y < courses; y += 1) {
     const count = 5 + (y % 2);
@@ -786,24 +829,33 @@ function createRetainingWall(quality) {
 }
 
 function createQuarryBench(quality) {
-  const steps = qualityCount(quality, 5, 8, 12);
+  const steps = detailCount(quality, 5, 8, 12);
   const parts = [];
   for (let i = 0; i < steps; i += 1) {
     const t = i / steps;
     parts.push(part(chamferedBox("high"), [-0.3 + t * 0.35, -0.42 + t * 0.72, 0], [1 - t * 0.45, 0.16, 1 - t * 0.25]));
   }
-  for (let i = 0; i < 5; i += 1) parts.push(part(deformedPolyhedron("high", i), [-0.38 + i * 0.18, -0.38 + (i % 2) * 0.08, 0.38], [0.12, 0.12, 0.12]));
+  for (let i = 0; i < 5; i += 1) parts.push(part(deformedPolyhedron(quality, i), [-0.38 + i * 0.18, -0.38 + (i % 2) * 0.08, 0.38], [0.12, 0.12, 0.12]));
   return mergeAssembly(parts);
 }
 
+// A gantry is a lattice on legs. The legs and cross-arms were raw boxes and the bracing did not exist, so
+// the whole structure was tier-blind; the members are chamfered now and the lattice gains diagonals with
+// the tier.
 function createElectricalGantry(quality) {
   const parts = [];
   for (const x of [-0.42, 0.42]) {
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0, 0], [0.055, 1, 0.055]));
-    parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0, 0], [0.035, 1.12, 0.035], [0, 0, 0.65]));
+    parts.push(part(chamferedBox(quality), [x, 0, 0], [0.055, 1, 0.055]));
+    parts.push(part(chamferedBox(quality), [x, 0, 0], [0.035, 1.12, 0.035], [0, 0, 0.65]));
   }
-  for (const y of [-0.34, 0.1, 0.42]) parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, y, 0], [0.9, 0.05, 0.05]));
-  for (const x of [-0.3, 0, 0.3]) parts.push(part(new THREE.CylinderGeometry(0.04, 0.04, 0.26, 8), [x, 0.25, 0], [1, 1, 1], [Math.PI / 2, 0, 0]));
+  for (const y of [-0.34, 0.1, 0.42]) parts.push(part(chamferedBox(quality), [0, y, 0], [0.9, 0.05, 0.05]));
+  const diagonals = detailCount(quality, 2, 4, 7);
+  for (let i = 0; i < diagonals; i += 1) {
+    const t = (i + 0.5) / diagonals;
+    const y = -0.42 + t * 0.84;
+    parts.push(part(chamferedBox(quality), [-0.42 + t * 0.84, y, 0], [0.03, 0.34, 0.03], [0, 0, 0.75]));
+  }
+  for (const x of [-0.3, 0, 0.3]) parts.push(part(new THREE.CylinderGeometry(0.04, 0.04, 0.26, detailRadial(quality, "rod")), [x, 0.25, 0], [1, 1, 1], [Math.PI / 2, 0, 0]));
   return mergeAssembly(parts);
 }
 
@@ -820,13 +872,13 @@ function createHelipad(quality) {
 
 function createPatternedSurface(quality, mode) {
   const parts = [part(chamferedBox(quality), [0, -0.44, 0], [1, 0.12, 1])];
-  const count = qualityCount(quality, 5, 8, 13);
+  const count = detailCount(quality, 5, 8, 13);
   for (let i = 0; i < count; i += 1) {
     const p = -0.4 + i * 0.8 / Math.max(1, count - 1);
     parts.push(part(new THREE.BoxGeometry(1, 1, 1), [p, -0.36, 0], [0.025, 0.025, 0.88]));
     if (mode !== "yard") parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, -0.36, p], [0.88, 0.025, 0.025]));
   }
-  if (mode === "security") for (const x of [-0.36, 0, 0.36]) parts.push(part(new THREE.CylinderGeometry(0.035, 0.045, 0.34, 6), [x, -0.22, -0.36]));
+  if (mode === "security") for (const x of [-0.36, 0, 0.36]) parts.push(part(new THREE.CylinderGeometry(0.035, 0.045, 0.34, detailRadial(quality, "rod")), [x, -0.22, -0.36]));
   return mergeAssembly(parts);
 }
 
@@ -844,14 +896,14 @@ function createGardenCourt(quality) {
   const parts = [part(chamferedBox(quality), [0, -0.44, 0], [1, 0.12, 1])];
   for (const [x, z] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) {
     parts.push(part(new THREE.CylinderGeometry(0.13, 0.15, 0.15, detail(quality).radial), [x, -0.29, z]));
-    parts.push(part(deformedPolyhedron("high", x + z), [x, -0.08, z], [0.2, 0.2, 0.2]));
+    parts.push(part(deformedPolyhedron(quality, x + z), [x, -0.08, z], [0.2, 0.2, 0.2]));
   }
   parts.push(part(new THREE.TorusGeometry(0.18, 0.04, 6, detail(quality).radial), [0, -0.33, 0], [1, 1, 1], [Math.PI / 2, 0, 0]));
   return mergeAssembly(parts);
 }
 
 function createTrussTower(quality) {
-  const levels = qualityCount(quality, 5, 8, 12);
+  const levels = detailCount(quality, 5, 8, 12);
   const parts = [];
   for (const [x, z] of [[-0.32, -0.28], [0.32, -0.28], [-0.32, 0.28], [0.32, 0.28]]) {
     parts.push(part(new THREE.BoxGeometry(1, 1, 1), [x, 0, z], [0.055, 1.1, 0.055], [z * 0.3, 0, -x * 0.3]));
@@ -898,8 +950,8 @@ function createStationPlatform(quality) {
   return mergeAssembly([
     part(chamferedBox(quality), [0, -0.38, 0], [1, 0.18, 1]),
     part(curvedRibbon(quality, 0.1), [0, 0.32, 0], [0.9, 0.25, 0.8]),
-    part(new THREE.CylinderGeometry(0.035, 0.045, 1, 6), [-0.38, -0.04, -0.28], [1, 0.72, 1]),
-    part(new THREE.CylinderGeometry(0.035, 0.045, 1, 6), [0.38, -0.04, -0.28], [1, 0.72, 1])
+    part(new THREE.CylinderGeometry(0.035, 0.045, 1, detailRadial(quality, "rod")), [-0.38, -0.04, -0.28], [1, 0.72, 1]),
+    part(new THREE.CylinderGeometry(0.035, 0.045, 1, detailRadial(quality, "rod")), [0.38, -0.04, -0.28], [1, 0.72, 1])
   ]);
 }
 
@@ -908,7 +960,7 @@ function createIntakeGate(quality) {
   const parts = [part(chamferedBox(quality), [0, 0, 0], [1, 1, 0.18])];
   for (let i = 0; i < bars; i += 1) {
     const x = -0.42 + i * 0.84 / Math.max(1, bars - 1);
-    parts.push(part(new THREE.CylinderGeometry(0.026, 0.026, 0.8, 5), [x, 0, 0.12]));
+    parts.push(part(new THREE.CylinderGeometry(0.026, 0.026, 0.8, detailRadial(quality, "rod")), [x, 0, 0.12]));
   }
   parts.push(part(new THREE.BoxGeometry(1, 1, 1), [0, 0.42, 0.12], [1, 0.08, 0.2]));
   return mergeAssembly(parts);
@@ -928,7 +980,7 @@ function createObservationDeck(quality) {
   const parts = [part(new THREE.CylinderGeometry(0.5, 0.5, 0.16, d.radial * 2), [0, -0.36, 0])];
   for (let i = 0; i < d.bars; i += 1) {
     const a = i / d.bars * Math.PI * 2;
-    parts.push(part(new THREE.CylinderGeometry(0.02, 0.025, 0.48, 5), [Math.cos(a) * 0.46, -0.06, Math.sin(a) * 0.46]));
+    parts.push(part(new THREE.CylinderGeometry(0.02, 0.025, 0.48, detailRadial(quality, "rod")), [Math.cos(a) * 0.46, -0.06, Math.sin(a) * 0.46]));
   }
   parts.push(part(new THREE.TorusGeometry(0.46, 0.025, 5, d.radial * 2), [0, 0.18, 0], [1, 1, 1], [Math.PI / 2, 0, 0]));
   return mergeAssembly(parts);
@@ -946,7 +998,7 @@ function createTrailheadKiosk(quality) {
 
 function createTrailStrip(quality) {
   const parts = [part(curvedRibbon(quality, 0.08), [0, -0.42, 0], [1, 0.25, 1])];
-  for (let i = 0; i < 7; i += 1) parts.push(part(deformedPolyhedron("high", i), [-0.42 + i * 0.14, -0.32, Math.sin(i * 1.7) * 0.24], [0.1, 0.06, 0.1]));
+  for (let i = 0; i < 7; i += 1) parts.push(part(deformedPolyhedron(quality, i), [-0.42 + i * 0.14, -0.32, Math.sin(i * 1.7) * 0.24], [0.1, 0.06, 0.1]));
   return mergeAssembly(parts);
 }
 
@@ -962,8 +1014,8 @@ function createGaugeBoard(quality) {
 function createServiceSign(quality) {
   return mergeAssembly([
     part(chamferedBox(quality), [0, 0.18, 0], [1, 0.56, 0.14]),
-    part(new THREE.CylinderGeometry(0.035, 0.05, 0.62, 6), [-0.34, -0.3, 0]),
-    part(new THREE.CylinderGeometry(0.035, 0.05, 0.62, 6), [0.34, -0.3, 0]),
+    part(new THREE.CylinderGeometry(0.035, 0.05, 0.62, detailRadial(quality, "rod")), [-0.34, -0.3, 0]),
+    part(new THREE.CylinderGeometry(0.035, 0.05, 0.62, detailRadial(quality, "rod")), [0.34, -0.3, 0]),
     part(new THREE.BoxGeometry(1, 1, 1), [0, 0.18, 0.08], [0.62, 0.05, 0.04])
   ]);
 }
@@ -971,7 +1023,7 @@ function createServiceSign(quality) {
 function createPortApron(quality) {
   const parts = [part(chamferedBox(quality), [0, -0.4, 0], [1, 0.16, 1])];
   for (let i = 0; i < 5; i += 1) parts.push(part(new THREE.BoxGeometry(1, 1, 1), [-0.4 + i * 0.2, -0.3, 0], [0.025, 0.025, 0.92]));
-  for (const x of [-0.36, 0, 0.36]) parts.push(part(new THREE.CylinderGeometry(0.05, 0.06, 0.2, 8), [x, -0.24, -0.36]));
+  for (const x of [-0.36, 0, 0.36]) parts.push(part(new THREE.CylinderGeometry(0.05, 0.06, 0.2, detailRadial(quality, "rod")), [x, -0.24, -0.36]));
   return mergeAssembly(parts);
 }
 
@@ -990,7 +1042,7 @@ function createCraneBoom(quality) {
 }
 
 function createWindbreak(quality) {
-  const bars = qualityCount(quality, 9, 15, 24);
+  const bars = detailCount(quality, 9, 15, 24);
   const parts = [];
   for (let i = 0; i < bars; i += 1) {
     const x = -0.46 + i * 0.92 / Math.max(1, bars - 1);
@@ -1002,22 +1054,23 @@ function createWindbreak(quality) {
 
 function createFloodBase(quality) {
   const parts = [part(trapezoidPrism(), [0, -0.12, 0], [1, 0.72, 1])];
-  for (const [x, z] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) parts.push(part(new THREE.CylinderGeometry(0.06, 0.09, 0.42, 8), [x, 0.3, z]));
+  for (const [x, z] of [[-0.34, -0.34], [0.34, -0.34], [-0.34, 0.34], [0.34, 0.34]]) parts.push(part(new THREE.CylinderGeometry(0.06, 0.09, 0.42, detailRadial(quality, "rod")), [x, 0.3, z]));
   parts.push(part(chamferedBox(quality), [0, 0.42, 0], [0.86, 0.14, 0.86]));
   return mergeAssembly(parts);
 }
 
 function createFirebreak(quality) {
   const parts = [part(chamferedBox(quality), [0, -0.44, 0], [1, 0.12, 1])];
-  const count = qualityCount(quality, 8, 14, 22);
-  for (let i = 0; i < count; i += 1) parts.push(part(deformedPolyhedron("high", i), [-0.44 + i * 0.88 / Math.max(1, count - 1), -0.32, Math.sin(i * 2.2) * 0.28], [0.07, 0.05, 0.07]));
+  const count = detailCount(quality, 8, 14, 22);
+  for (let i = 0; i < count; i += 1) parts.push(part(deformedPolyhedron(quality, i), [-0.44 + i * 0.88 / Math.max(1, count - 1), -0.32, Math.sin(i * 2.2) * 0.28], [0.07, 0.05, 0.07]));
   return mergeAssembly(parts);
 }
 
 function createBioswale(quality) {
-  const parts = [part(channelPrism(), [0, -0.16, 0])];
-  for (let i = 0; i < 8; i += 1) {
-    const x = -0.42 + i * 0.12;
+  const parts = [part(channelPrism(quality), [0, -0.16, 0])];
+  const blades = detailCount(quality, 5, 8, 12);
+  for (let i = 0; i < blades; i += 1) {
+    const x = -0.44 + i * 0.88 / Math.max(1, blades - 1);
     parts.push(part(curvedBlade(quality), [x, 0.03, (i % 2 ? 1 : -1) * 0.32], [0.08, 0.4, 0.08], [0, i, 0]));
   }
   return mergeAssembly(parts);
@@ -1027,8 +1080,8 @@ function createPlacementBeacon(quality) {
   const d = detail(quality);
   return mergeAssembly([
     part(new THREE.TorusGeometry(0.36, 0.05, 6, d.radial * 2), [0, -0.36, 0], [1, 1, 1], [Math.PI / 2, 0, 0]),
-    part(new THREE.CylinderGeometry(0.04, 0.07, 0.72, 7), [0, 0, 0]),
-    part(new THREE.OctahedronGeometry(0.22, quality === "exhaustive" ? 1 : 0), [0, 0.38, 0])
+    part(new THREE.CylinderGeometry(0.04, 0.07, 0.72, detailRadial(quality, "rod")), [0, 0, 0]),
+    part(new THREE.OctahedronGeometry(0.22, detailCount(quality, 0, 1, 2)), [0, 0.38, 0])
   ]);
 }
 
@@ -1036,15 +1089,15 @@ function createWildlifeTorso(quality) {
   const body = organicEllipsoid(quality, 0.18);
   return mergeAssembly([
     part(body, [0, 0, 0], [1, 0.78, 0.74]),
-    part(deformedPolyhedron("high", 1.8), [-0.36, 0.04, 0], [0.38, 0.48, 0.5]),
-    part(deformedPolyhedron("high", 2.4), [0.32, 0.08, 0], [0.32, 0.42, 0.44])
+    part(deformedPolyhedron(quality, 1.8), [-0.36, 0.04, 0], [0.38, 0.48, 0.5]),
+    part(deformedPolyhedron(quality, 2.4), [0.32, 0.08, 0], [0.32, 0.42, 0.44])
   ]);
 }
 
 function createWildlifeHead(quality) {
   return mergeAssembly([
     part(organicEllipsoid(quality, 0.42), [0, 0, 0], [0.86, 1, 0.88]),
-    part(deformedPolyhedron("high", 4.2), [0.28, -0.12, 0], [0.44, 0.42, 0.52]),
+    part(deformedPolyhedron(quality, 4.2), [0.28, -0.12, 0], [0.44, 0.42, 0.52]),
     part(new THREE.TorusGeometry(0.26, 0.025, 5, detail(quality).radial, Math.PI), [-0.05, 0.12, 0], [1, 1, 1], [Math.PI / 2, 0, Math.PI / 2])
   ]);
 }
@@ -1076,8 +1129,12 @@ function createWildlifeEye(quality) {
 function createWildlifeLegCluster(quality) {
   const parts = [];
   for (const [x, z, tilt] of [[-0.28, -0.28, -0.08], [0.28, -0.28, 0.08], [-0.28, 0.28, 0.08], [0.28, 0.28, -0.08]]) {
-    parts.push(part(new THREE.CylinderGeometry(0.075, 0.1, 0.72, 7), [x, 0.08, z], [1, 1, 1], [tilt, 0, tilt]));
-    parts.push(part(new THREE.CylinderGeometry(0.055, 0.07, 0.44, 7), [x + tilt, -0.3, z], [1, 1, 1], [-tilt * 2, 0, 0]));
+    // A limb is read as a silhouette in the studio viewer, so it takes the full radial count and gains
+    // height segments with the tier: a taper drawn in one span cannot show a knee or a hock.
+    const limbRadial = detail(quality).radial;
+    const limbSpans = detailCount(quality, 1, 2, 3);
+    parts.push(part(new THREE.CylinderGeometry(0.075, 0.1, 0.72, limbRadial, limbSpans), [x, 0.08, z], [1, 1, 1], [tilt, 0, tilt]));
+    parts.push(part(new THREE.CylinderGeometry(0.055, 0.07, 0.44, limbRadial, limbSpans), [x + tilt, -0.3, z], [1, 1, 1], [-tilt * 2, 0, 0]));
     parts.push(part(clovenHoofGeometry(), [x + tilt * 1.3, -0.5, z], [0.22, 0.12, 0.28]));
   }
   return mergeAssembly(parts);
@@ -1086,15 +1143,17 @@ function createWildlifeLegCluster(quality) {
 function createWildlifeLegPair(quality) {
   const parts = [];
   for (const [z, tilt] of [[-0.28, -0.07], [0.28, 0.07]]) {
-    parts.push(part(new THREE.CylinderGeometry(0.09, 0.12, 0.72, 7), [0, 0.08, z], [1, 1, 1], [tilt, 0, tilt]));
-    parts.push(part(new THREE.CylinderGeometry(0.06, 0.08, 0.44, 7), [tilt, -0.3, z], [1, 1, 1], [-tilt * 2, 0, 0]));
+    const limbRadial = detail(quality).radial;
+    const limbSpans = detailCount(quality, 1, 2, 3);
+    parts.push(part(new THREE.CylinderGeometry(0.09, 0.12, 0.72, limbRadial, limbSpans), [0, 0.08, z], [1, 1, 1], [tilt, 0, tilt]));
+    parts.push(part(new THREE.CylinderGeometry(0.06, 0.08, 0.44, limbRadial, limbSpans), [tilt, -0.3, z], [1, 1, 1], [-tilt * 2, 0, 0]));
     parts.push(part(clovenHoofGeometry(), [tilt * 1.3, -0.5, z], [0.24, 0.12, 0.26]));
   }
   return mergeAssembly(parts);
 }
 
 function createWildlifeWing(quality) {
-  const feathers = qualityCount(quality, 6, 10, 16);
+  const feathers = detailCount(quality, 6, 10, 16);
   const parts = [part(wingMembraneGeometry(quality), [0, 0, 0])];
   for (let i = 0; i < feathers; i += 1) {
     const t = i / Math.max(1, feathers - 1);
@@ -1112,8 +1171,8 @@ function createWildlifeNeck(quality) {
 
 function createWildlifeBeak(quality) {
   return mergeAssembly([
-    part(curvedWedgeGeometry(), [0, 0.08, 0], [1, 0.8, 0.8]),
-    part(curvedWedgeGeometry(), [0, -0.13, 0], [0.88, 0.42, 0.7], [0, 0, Math.PI])
+    part(curvedWedgeGeometry(quality), [0, 0.08, 0], [1, 0.8, 0.8]),
+    part(curvedWedgeGeometry(quality), [0, -0.13, 0], [0.88, 0.42, 0.7], [0, 0, Math.PI])
   ]);
 }
 
@@ -1133,12 +1192,12 @@ function createWildlifeTail(quality, flat) {
   ]);
   return mergeAssembly([
     part(curvedTube([[-0.5, 0, 0], [-0.2, 0.16, 0], [0.18, 0.08, 0], [0.5, -0.06, 0]], 0.16, detail(quality).curve)),
-    part(deformedPolyhedron("high", 5.4), [0.4, -0.03, 0], [0.28, 0.22, 0.22])
+    part(deformedPolyhedron(quality, 5.4), [0.4, -0.03, 0], [0.28, 0.22, 0.22])
   ]);
 }
 
 function createWildlifeFeatherTail(quality) {
-  const count = qualityCount(quality, 6, 10, 15);
+  const count = detailCount(quality, 6, 10, 15);
   const parts = [];
   for (let i = 0; i < count; i += 1) {
     const a = -0.42 + i * 0.84 / Math.max(1, count - 1);
@@ -1185,7 +1244,7 @@ function createWildlifeMane(quality) {
   const parts = [part(new THREE.TorusGeometry(0.34, 0.18, 8, detail(quality).radial * 2), [0, 0, 0], [1, 1, 0.72])];
   for (let i = 0; i < 10; i += 1) {
     const a = i / 10 * Math.PI * 2;
-    parts.push(part(leafGeometry("high"), [Math.cos(a) * 0.4, Math.sin(a) * 0.4, 0], [0.18, 0.34, 0.12], [0, 0, -a]));
+    parts.push(part(leafGeometry(quality), [Math.cos(a) * 0.4, Math.sin(a) * 0.4, 0], [0.18, 0.34, 0.12], [0, 0, -a]));
   }
   return mergeAssembly(parts);
 }
@@ -1323,8 +1382,10 @@ function airfoilBlade(quality) {
   return extrudedShape([[-0.5, -0.05], [-0.22, -0.1], [0.18, -0.07], [0.5, 0.02], [0.22, 0.12], [-0.34, 0.08]], 0.08, quality);
 }
 
-function curvedWedgeGeometry() {
-  return extrudedShape([[-0.5, -0.18], [0.12, -0.12], [0.5, 0.02], [0.18, 0.18], [-0.42, 0.14]], 0.42, "ultra");
+function curvedWedgeGeometry(quality) {
+  // The outline is a modelling choice, but how its edges are broken belongs to the tier. This was pinned to
+  // "ultra", so a beak, a claw or a wing claw drawn from it could not refine at any setting.
+  return extrudedShape([[-0.5, -0.18], [0.12, -0.12], [0.5, 0.02], [0.18, 0.18], [-0.42, 0.14]], 0.42, quality);
 }
 
 function ridgedStrip(quality) {
@@ -1379,12 +1440,8 @@ function trapezoidPrism() {
   return geometry;
 }
 
-function channelPrism() {
-  return extrudedShape([[-0.5, 0.4], [-0.34, -0.36], [-0.18, -0.5], [0.18, -0.5], [0.34, -0.36], [0.5, 0.4], [0.34, 0.46], [0.16, -0.3], [-0.16, -0.3], [-0.34, 0.46]], 1, "ultra");
-}
-
-function crownedPrism() {
-  return extrudedShape([[-0.5, -0.18], [-0.46, 0.12], [0, 0.24], [0.46, 0.12], [0.5, -0.18]], 1, "ultra");
+function channelPrism(quality) {
+  return extrudedShape([[-0.5, 0.4], [-0.34, -0.36], [-0.18, -0.5], [0.18, -0.5], [0.34, -0.36], [0.5, 0.4], [0.34, 0.46], [0.16, -0.3], [-0.16, -0.3], [-0.34, 0.46]], 1, quality);
 }
 
 function clovenHoofGeometry() {
@@ -1457,7 +1514,7 @@ function applyProceduralVariant(geometry, kind, quality, variant) {
   const position = geometry.getAttribute("position");
   const materialClass = proceduralMaterialClass(kind);
   const phase = count * 1.61803398875 + String(kind).length * 0.173;
-  const qualityGain = quality === "exhaustive" ? 1 : quality === "ultra" ? 0.72 : 0.45;
+  const qualityGain = detailAt(DETAIL_GAIN_LADDER, quality);
   for (let i = 0; i < position.count; i += 1) {
     let x = position.getX(i);
     let y = position.getY(i);

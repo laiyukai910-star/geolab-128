@@ -1,4 +1,8 @@
 import type { GeoModel } from "./backendClient.js";
+// `cell` reads a wire buffer through the shared contract in wireLayers.ts: a truncated buffer becomes a
+// rejection carrying the cell index, rather than an `undefined` that compares false against every bound
+// and passes validation.
+import { wireCell as cell } from "./wireLayers.js";
 
 type NumericLayer = ArrayLike<number> | null | undefined;
 
@@ -22,6 +26,7 @@ export interface KernelMutableModel extends GeoModel {
   surface?: GeoModel["surface"] & {
     potentialEvapotranspiration?: NumericLayer;
     actualEvapotranspiration?: NumericLayer;
+    waterBalance?: NumericLayer;
   };
   rustFlowTargets?: {
     offsets: Uint32Array;
@@ -101,9 +106,17 @@ const APPLIED_LAYERS = [
   "water-balance-residual"
 ];
 
+export interface RustCommitOptions {
+  // The working layer marks sea cells by elevation against this level. The committed partition has no
+  // such field of its own, so the balance must keep the working layer's sea mask rather than derive a
+  // water balance for open water from marine precipitation.
+  seaLevel?: number;
+}
+
 export function applyRustAuthoritativeSurfaceLayers(
   model: KernelMutableModel,
-  verification: VerificationLike
+  verification: VerificationLike,
+  options: RustCommitOptions = {}
 ): RustAuthoritativeState {
   const report = record(verification.report, "verification.report");
   const grid = record(report.grid, "report.grid");
@@ -143,7 +156,7 @@ export function applyRustAuthoritativeSurfaceLayers(
   const targetFractions = Float32Array.from(layers.flowTargetFractions);
   const flowDivergence = new Uint8Array(cellCount);
   for (let index = 0; index < cellCount; index += 1) {
-    flowDivergence[index] = targetOffsets[index + 1] - targetOffsets[index];
+    flowDivergence[index] = cell(targetOffsets, index + 1) - cell(targetOffsets, index);
   }
   const { receiverDistance, flowDirection } = deriveReceiverGeometry(receiver, model.n);
   const comparison = compareCandidateLayers(model, {
@@ -160,14 +173,31 @@ export function applyRustAuthoritativeSurfaceLayers(
   const runoffCoefficient = new Float32Array(cellCount);
   const allocatedDemandMm = new Float32Array(cellCount);
   const unmetDemandMm = new Float32Array(cellCount);
+  const waterBalance = new Float32Array(cellCount);
+  const seaLevel = Number.isFinite(Number(options.seaLevel)) ? Number(options.seaLevel) : 0;
   for (let index = 0; index < cellCount; index += 1) {
     const precipitation = Math.max(0, Number(model.precipitation?.[index]) || 0);
     const irrigation = Math.max(0, Number(model.infrastructureInfluence?.irrigationMm?.[index]) || 0);
     const requestedDemand = Math.max(0, Number(model.infrastructureInfluence?.waterDemandMm?.[index]) || 0);
     const input = precipitation + irrigation;
-    allocatedDemandMm[index] = Math.min(input, requestedDemand);
-    unmetDemandMm[index] = Math.max(0, requestedDemand - allocatedDemandMm[index]);
-    runoffCoefficient[index] = clamp(runoffDepth[index] / Math.max(1, input), 0, 0.95);
+    const demand = Math.min(input, requestedDemand);
+    allocatedDemandMm[index] = demand;
+    unmetDemandMm[index] = Math.max(0, requestedDemand - demand);
+    // The commit replaces actual ET, so the balance that was derived from the working layer's ET has to
+    // be re-derived from the committed partition: what the kernel leaves after demand and its own ET is
+    // the water the column routes, stores or recharges. The runoff coefficient is the fraction of that
+    // remaining water the kernel actually routed, which is the same quantity the working layer stores
+    // when runoff is partitionable water times the coefficient. Dividing by total input instead made the
+    // committed coefficient smaller than the working one by the ET and demand share, and the hazard,
+    // subsurface and ecology readers then consumed a different number under the same name.
+    const seaCell = Number(model.height?.[index]) <= seaLevel;
+    const availableWater = seaCell ? 0 : Math.max(0, input - demand);
+    const actual = Math.max(0, cell(actualEt, index));
+    const partitionable = Math.max(0, availableWater - actual);
+    waterBalance[index] = seaCell ? 0 : partitionable;
+    runoffCoefficient[index] = !seaCell && partitionable > 1e-9
+      ? clamp(cell(runoffDepth, index) / partitionable, 0, 0.95)
+      : 0;
   }
 
   const state: RustAuthoritativeState = {
@@ -214,6 +244,7 @@ export function applyRustAuthoritativeSurfaceLayers(
   if (model.surface) {
     model.surface.potentialEvapotranspiration = referenceEt;
     model.surface.actualEvapotranspiration = actualEt;
+    model.surface.waterBalance = waterBalance;
   }
   model.rustAuthoritative = state;
   return state;
@@ -321,10 +352,10 @@ function validatePhysicalRanges(
   if (cellAreaM2 <= 0) throw new Error("Rust authoritative grid has an invalid cell support area");
   const domainAreaM2 = cellAreaM2 * cellCount;
   for (let index = 0; index < cellCount; index += 1) {
-    const slope = layers.slopeDegrees[index];
-    const area = layers.contributingAreaM2[index];
-    const runoff = layers.runoffDepthMm[index];
-    const retained = layers.retainedRunoffDepthMm[index];
+    const slope = cell(layers.slopeDegrees, index);
+    const area = cell(layers.contributingAreaM2, index);
+    const runoff = cell(layers.runoffDepthMm, index);
+    const retained = cell(layers.retainedRunoffDepthMm, index);
     if (slope < 0 || slope > 90) {
       throw new Error(`Rust authoritative slope is outside physical bounds at cell ${index}`);
     }
@@ -332,15 +363,15 @@ function validatePhysicalRanges(
       throw new Error(`Rust authoritative contributing area is outside domain bounds at cell ${index}`);
     }
     if (
-      layers.annualDischargeM3[index] < 0 ||
-      layers.referenceEvapotranspirationMm[index] < 0 ||
-      layers.actualEvapotranspirationMm[index] < 0 ||
+      cell(layers.annualDischargeM3, index) < 0 ||
+      cell(layers.referenceEvapotranspirationMm, index) < 0 ||
+      cell(layers.actualEvapotranspirationMm, index) < 0 ||
       runoff < 0 ||
       retained < 0 ||
       retained > runoff + 1e-7 ||
-      layers.groundwaterRechargeMm[index] < 0 ||
-      layers.soilStorageChangeMm[index] < 0 ||
-      Math.abs(layers.waterBalanceResidualMm[index]) > 1e-6
+      cell(layers.groundwaterRechargeMm, index) < 0 ||
+      cell(layers.soilStorageChangeMm, index) < 0 ||
+      Math.abs(cell(layers.waterBalanceResidualMm, index)) > 1e-6
     ) {
       throw new Error(`Rust authoritative water layers are outside physical bounds at cell ${index}`);
     }
@@ -352,13 +383,13 @@ function validateFlowGraph(layers: AuthoritativeWireLayers, side: number) {
   const upstreamCount = new Uint8Array(cellCount);
   let previousOffset = 0;
   for (let index = 0; index < cellCount; index += 1) {
-    const start = layers.flowTargetOffsets[index];
-    const end = layers.flowTargetOffsets[index + 1];
+    const start = cell(layers.flowTargetOffsets, index);
+    const end = cell(layers.flowTargetOffsets, index + 1);
     if (start !== previousOffset || end < start || end > layers.flowTargetIndices.length) {
       throw new Error(`Rust authoritative flow offsets are invalid at cell ${index}`);
     }
     if (end - start > 8) throw new Error(`Rust authoritative flow fan-out exceeds D8 neighbors at cell ${index}`);
-    const dominant = layers.dominantFlowReceiver[index];
+    const dominant = cell(layers.dominantFlowReceiver, index);
     if ((end === start && dominant !== -1) || (end > start && dominant < 0)) {
       throw new Error(`Rust authoritative dominant receiver disagrees with routing targets at cell ${index}`);
     }
@@ -366,8 +397,8 @@ function validateFlowGraph(layers: AuthoritativeWireLayers, side: number) {
     let dominantFound = end === start;
     const uniqueTargets = new Set<number>();
     for (let cursor = start; cursor < end; cursor += 1) {
-      const target = layers.flowTargetIndices[cursor];
-      const fraction = layers.flowTargetFractions[cursor];
+      const target = cell(layers.flowTargetIndices, cursor);
+      const fraction = cell(layers.flowTargetFractions, cursor);
       if (target < 0 || target >= cellCount || target === index || fraction <= 0 || fraction > 1) {
         throw new Error(`Rust authoritative flow target is invalid at cell ${index}`);
       }
@@ -375,11 +406,11 @@ function validateFlowGraph(layers: AuthoritativeWireLayers, side: number) {
       const dy = Math.abs(Math.floor(target / side) - Math.floor(index / side));
       if (dx > 1 || dy > 1) throw new Error(`Rust authoritative flow target is nonlocal at cell ${index}`);
       if (uniqueTargets.has(target)) throw new Error(`Rust authoritative flow target is duplicated at cell ${index}`);
-      if (layers.filledElevationM[target] > layers.filledElevationM[index] + 1e-7) {
+      if (cell(layers.filledElevationM, target) > cell(layers.filledElevationM, index) + 1e-7) {
         throw new Error(`Rust authoritative flow target climbs uphill at cell ${index}`);
       }
       uniqueTargets.add(target);
-      upstreamCount[target] += 1;
+      upstreamCount[target] = cell(upstreamCount, target) + 1;
       fractionSum += fraction;
       if (target === dominant) dominantFound = true;
     }
@@ -394,18 +425,18 @@ function validateFlowGraph(layers: AuthoritativeWireLayers, side: number) {
   }
   const queue: number[] = [];
   for (let index = 0; index < cellCount; index += 1) {
-    if (upstreamCount[index] === 0) queue.push(index);
+    if (cell(upstreamCount, index) === 0) queue.push(index);
   }
   const topologicalOrder: number[] = [];
   for (let cursor = 0; cursor < queue.length; cursor += 1) {
-    const index = queue[cursor];
+    const index = cell(queue, cursor);
     topologicalOrder.push(index);
-    const start = layers.flowTargetOffsets[index];
-    const end = layers.flowTargetOffsets[index + 1];
+    const start = cell(layers.flowTargetOffsets, index);
+    const end = cell(layers.flowTargetOffsets, index + 1);
     for (let targetCursor = start; targetCursor < end; targetCursor += 1) {
-      const target = layers.flowTargetIndices[targetCursor];
-      upstreamCount[target] -= 1;
-      if (upstreamCount[target] === 0) queue.push(target);
+      const target = cell(layers.flowTargetIndices, targetCursor);
+      upstreamCount[target] = cell(upstreamCount, target) - 1;
+      if (cell(upstreamCount, target) === 0) queue.push(target);
     }
   }
   if (topologicalOrder.length !== cellCount) {
@@ -423,7 +454,7 @@ function deriveReceiverGeometry(receiver: Int32Array, side: number) {
     ["-1,0", 4], ["-1,-1", 5], ["0,-1", 6], ["1,-1", 7]
   ]);
   for (let index = 0; index < receiver.length; index += 1) {
-    const target = receiver[index];
+    const target = cell(receiver, index);
     if (target < 0) continue;
     const dx = target % side - index % side;
     const dy = Math.floor(target / side) - Math.floor(index / side);

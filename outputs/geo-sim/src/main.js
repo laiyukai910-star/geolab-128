@@ -1,3 +1,4 @@
+import { updateAnalysisLegend } from "./analysisLegend.js";
 import {
   CLIMATES,
   applyBrush,
@@ -107,6 +108,8 @@ import {
 } from "./continentTemplates.js";
 import { setupLocalization, translate } from "./localization.js";
 import { PLANT_SPECIES, ANIMAL_SPECIES, SPECIMEN_BY_ID } from "./speciesProfiles.js";
+import { modelCatalogEntries, catalogCounts, buildCatalogAsset, CATALOG_FAMILIES } from "./modelCatalog.js";
+import { parameterLayersByGroup } from "./parameterLayers.js";
 import { manualInfrastructureCoordinatePairs, manualInfrastructureFeatureBounds } from "./manualInfrastructureFeatureList.js";
 import { buildScenarioSynthesis, makeScenarioSynthesisMarkdown } from "./scenarioSynthesis.js";
 
@@ -217,6 +220,7 @@ const scenarioCouplingCount = document.getElementById("scenarioCouplingCount");
 const scenarioPriorityReadout = document.getElementById("scenarioPriorityReadout");
 const scenarioPriorityCount = document.getElementById("scenarioPriorityCount");
 const terrainPresetStatus = document.getElementById("terrainPresetStatus");
+const terminalBasinStatus = document.getElementById("terminalBasinStatus");
 const continentTemplateStatus = document.getElementById("continentTemplateStatus");
 const wildlifeReleaseSpecies = document.getElementById("wildlifeReleaseSpecies");
 const wildlifeReleaseCount = document.getElementById("wildlifeReleaseCount");
@@ -405,6 +409,8 @@ let gageCandidates = null;
 let osmInfrastructure = null;
 let modelWorker = null;
 let modelJobSerial = 0;
+// The model catalogue's entries, loaded once when the workspace starts.
+let catalogEntries = [];
 const rustBackendEndpoint = configuredBackendUrl();
 let rustBackendState = {
   status: "connecting",
@@ -742,6 +748,7 @@ function fillPresetSelect(select, presets, kind = "geomorphology") {
 }
 
 populateTerrainPresetOptions();
+appendParameterLayerOptions();
 writeParams(params);
 writeAoi(aoi);
 setupControlDrawers();
@@ -973,6 +980,11 @@ function bindUi() {
     catch {status.textContent="本地扫描模型加载失败，请重试。";status.hidden=false;}
     finally {button.disabled=false;}
   });
+  document.getElementById("inspectCatalogEntry")?.addEventListener("click", inspectCatalogSelection);
+  populateModelCatalog().catch(() => {
+    const status = document.getElementById("catalogStatus");
+    if (status) status.textContent = "模型目录未能载入。";
+  });
   document.getElementById("executeWildlifeReleases")?.addEventListener("click", executeWildlifeReleaseBatches);
   document.getElementById("clearWildlifeReleases")?.addEventListener("click", clearWildlifeReleaseBatches);
   document.getElementById("exportEcologicalIntegrity")?.addEventListener("click", exportEcologicalIntegrity);
@@ -1128,6 +1140,8 @@ function bindUi() {
   window.addEventListener("geolab:localechange", updateScenarioSynthesis);
   window.addEventListener("geolab:localechange", updateEcosystemFunctionReadout);
   window.addEventListener("geolab:localechange", updateRustBackendReadout);
+  window.addEventListener("geolab:localechange", updatePhysicalCouplingReadout);
+  window.addEventListener("geolab:localechange", updateTerminalBasinStatus);
   document.getElementById("exportSettings").addEventListener("click", () => {
     download(
       "geolab-128-settings.json",
@@ -2486,10 +2500,11 @@ function exportEcologicalIntegrityCSV() {
 
 async function applyTerrainPresetSelection() {
   const previousScenicPreset = params.scenicPreset;
+  const previousGeomorphologyPreset = params.geomorphologyPreset;
   const next = applyTerrainPresetParams(readParams(), {
     geomorphologyPreset: ui.geomorphologyPreset?.value || "custom",
     scenicPreset: ui.scenicPreset?.value || "none",
-    previousGeomorphologyPreset: params.geomorphologyPreset,
+    previousGeomorphologyPreset,
     previousScenicPreset: params.scenicPreset
   });
   params = next;
@@ -2502,7 +2517,12 @@ async function applyTerrainPresetSelection() {
   const label = scenic?.id && scenic.id !== "none" ? scenicDisplay?.labelZh : geomorphologyDisplay?.labelZh || "\u81ea\u5b9a\u4e49\u5730\u5f62";
   setStatus(`\u5df2\u5e94\u7528\u5730\u8c8c\u9884\u8bbe\uff1a${label}`);
   await rebuildTerrain();
-  if (previousScenicPreset !== next.scenicPreset && next.scenicPreset !== "none") renderer.resetCamera();
+  // Pass the selection explicitly: the renderer picks the new parameters up a moment later, and
+  // reading its own copy here framed every scenic reference with the previous choice's angle.
+  const scenicChanged = previousScenicPreset !== next.scenicPreset && next.scenicPreset !== "none";
+  const basinOrFjordChanged = previousGeomorphologyPreset !== next.geomorphologyPreset &&
+    ["evaporite_playa", "fjord_coast"].includes(next.geomorphologyPreset);
+  if (scenicChanged || basinOrFjordChanged) renderer.resetCamera(next);
 }
 
 function updateTerrainPresetStatus() {
@@ -2517,6 +2537,19 @@ function updateTerrainPresetStatus() {
   terrainPresetStatus.textContent = activeScenic
     ? `\u666f\u533a\u53c2\u8003\uff1a${label} · \u5730\u8c8c\uff1a${geomorphologyDisplay?.labelZh || ""} · \u53c2\u7167\uff1a${reference}`
     : `\u5730\u8c8c\uff1a${label} · \u53c2\u7167\uff1a${reference}`;
+  updateTerminalBasinStatus();
+}
+
+function updateTerminalBasinStatus() {
+  const preset = model?.stats?.terrainPreset;
+  const basin = preset?.scenicPreset === ui.scenicPreset?.value &&
+    preset?.geomorphologyPreset === ui.geomorphologyPreset?.value ? model?.stats?.terminalBasin : null;
+  terminalBasinStatus.hidden = !basin;
+  if (!basin) return;
+  const area = format(basin.contributingAreaKm2, 1);
+  terminalBasinStatus.textContent = globalThis.__geoLabLocale?.locale === "zh-CN"
+    ? `闭流盆地 · 汇水面积 ${area} km²`
+    : `Closed basin · ${area} km² contributing area`;
 }
 
 async function rebuildTerrain() {
@@ -2775,7 +2808,7 @@ function drawAnalysis(dirtyBounds = null) {
   ctx.putImageData(image, bounds?.x0 ?? 0, bounds?.y0 ?? 0);
   drawRiverOverlay(bounds);
   if (mode === "landscapeConnectivity" || mode === "wildlife") drawLandscapeEcologyOverlay(mode, bounds);
-  if (mode === "climate") drawClimateLegend(bounds);
+  updateAnalysisLegend(canvas, model, mode);
   if (lastPointerGrid) drawMagnifier(lastPointerGrid.gx, lastPointerGrid.gy);
 }
 
@@ -2876,30 +2909,88 @@ function drawRiverOverlay(bounds = null) {
   ctx.restore();
 }
 
-function drawClimateLegend(bounds = null) {
-  const used = new Set(model.climate);
-  const entries = CLIMATES.filter((item) => used.has(item.id) && item.id !== 0).slice(0, 8);
-  const pad = Math.max(6, model.n * 0.018);
-  let y = pad;
-  ctx.save();
-  if (bounds) {
-    ctx.beginPath();
-    ctx.rect(bounds.x0, bounds.y0, bounds.x1 - bounds.x0 + 1, bounds.y1 - bounds.y0 + 1);
-    ctx.clip();
+
+// The picker carries the layers the workspace has always had, in the order a reader expects them, and
+// the catalogue adds the rest: the parameters that were computed and then never shown, grouped by
+// theme, so the quantity a reader wants is one selection away rather than absent.
+function appendParameterLayerOptions() {
+  const select = document.getElementById("viewMode");
+  if (!select) return;
+  for (const group of parameterLayersByGroup()) {
+    const optionGroup = document.createElement("optgroup");
+    optionGroup.label = translate(group.labelZh);
+    for (const entry of group.layers) {
+      const option = document.createElement("option");
+      option.value = entry.id;
+      option.textContent = translate(entry.labelZh);
+      option.title = `${entry.path} · ${entry.unitZh}${entry.note ? ` · ${translate(entry.note)}` : ""}`;
+      optionGroup.appendChild(option);
+    }
+    select.appendChild(optionGroup);
   }
-  ctx.globalAlpha = 0.92;
-  ctx.font = `${Math.max(9, model.n * 0.032)}px system-ui, sans-serif`;
-  for (const item of entries) {
-    const [r, g, b] = item.color;
-    ctx.fillStyle = "rgba(12, 18, 16, 0.7)";
-    ctx.fillRect(pad - 3, y - 3, Math.max(96, model.n * 0.34), 16);
-    ctx.fillStyle = `rgb(${r},${g},${b})`;
-    ctx.fillRect(pad, y, 10, 10);
-    ctx.fillStyle = "#eef5ed";
-    ctx.fillText(`${item.code} ${item.name}`, pad + 15, y + 9.5);
-    y += 15;
+}
+
+async function populateModelCatalog() {
+  const select = document.getElementById("catalogEntry");
+  const status = document.getElementById("catalogStatus");
+  if (!select) return;
+  const entries = await modelCatalogEntries();
+  catalogEntries = entries;
+  const groups = new Map(CATALOG_FAMILIES.map(family => [family.id, []]));
+  for (const entry of entries) groups.get(entry.family)?.push(entry);
+  select.innerHTML = "";
+  for (const family of CATALOG_FAMILIES) {
+    const members = groups.get(family.id) || [];
+    if (!members.length) continue;
+    const group = document.createElement("optgroup");
+    group.label = `${translate(family.labelZh)} (${members.length})`;
+    for (const member of members) {
+      const option = document.createElement("option");
+      option.value = `${family.id}:${member.id}`;
+      option.textContent = member.labelZh;
+      option.title = translate(member.description || "");
+      group.appendChild(option);
+    }
+    select.appendChild(group);
   }
-  ctx.restore();
+  if (status) {
+    const counts = catalogCounts(entries);
+    status.textContent = `${translate("模型目录共")} ${entries.length} ${translate("个模型：")}` + CATALOG_FAMILIES
+      .filter(family => counts[family.id])
+      .map(family => `${translate(family.labelZh)} ${counts[family.id]}`)
+      .join(" · ");
+  }
+}
+
+async function inspectCatalogSelection() {
+  const select = document.getElementById("catalogEntry");
+  const status = document.getElementById("catalogStatus");
+  const button = document.getElementById("inspectCatalogEntry");
+  if (!select || !status) return;
+  const [family, ...rest] = String(select.value).split(":");
+  const entry = (catalogEntries || []).find(candidate => candidate.family === family && candidate.id === rest.join(":"));
+  if (!entry) { status.textContent = translate("请先选择一个模型。"); return; }
+  const quality = document.getElementById("catalogQuality")?.value || "ultra";
+  button.disabled = true;
+  status.textContent = `${translate("正在生成")} ${entry.labelZh} …`;
+  try {
+    const asset = await buildCatalogAsset(entry, quality);
+    if (!renderer.showInspectorAsset(asset)) { status.textContent = translate("查看器当前不可用。"); return; }
+    status.textContent = catalogStatLine(asset.stats);
+  } catch (error) {
+    status.textContent = `${translate("模型未能生成：")}${error instanceof Error ? error.message : String(error)}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+// The line a reader gets: what it is, how much geometry it carries, and where it came from.
+function catalogStatLine(stats) {
+  return `${stats.id} · ${stats.tier} · ${stats.triangles.toLocaleString("en-US")} ${translate("三角面")}`
+    + ` · ${stats.vertexColors ? translate("含顶点色") : translate("无顶点色")}`
+    + ` · ${translate("材质")} ${stats.materialClass}`
+    + ` · ${stats.licence}`
+    + ` · ${translate(stats.representation)}`;
 }
 
 function drawMagnifier(gx, gy) {
@@ -3073,6 +3164,7 @@ function updateMetrics() {
   updateWildlifeReleaseReadout();
   updateEcosystemFunctionReadout();
   updatePhysicalCouplingReadout();
+  updateTerminalBasinStatus();
   scheduleRustBackendAudit();
   const climate = CLIMATES[stats.dominantClimate];
   const eventDynamics = stats.hazards?.eventDynamics || null;
@@ -3252,21 +3344,69 @@ function updatePhysicalCouplingReadout() {
   const limiting = state.couplings.find((item) => item.id === summary.limitingCouplingId);
   const heading = document.createElement("strong");
   heading.textContent = locale === "zh"
-    ? `物理门控 ${Math.round(summary.processIntegrityIndex * 100)}% · 跨系统联动 ${Math.round(summary.couplingIntegrityIndex * 100)}%`
-    : `Physical gates ${Math.round(summary.processIntegrityIndex * 100)}% · Cross-system coupling ${Math.round(summary.couplingIntegrityIndex * 100)}%`;
+    ? "模型内部一致性检查"
+    : "Model consistency checks";
   const gateLine = document.createElement("div");
   gateLine.textContent = locale === "zh"
-    ? `通过 ${summary.passedGateCount} · 复核 ${summary.reviewGateCount} · 失败 ${summary.failedGateCount} · 限制链路 ${localizedCouplingLabel(limiting?.id, locale)}`
-    : `Pass ${summary.passedGateCount} · Review ${summary.reviewGateCount} · Fail ${summary.failedGateCount} · Limiting pathway ${localizedCouplingLabel(limiting?.id, locale)}`;
+    ? `通过 ${summary.passedGateCount} · 复核 ${summary.reviewGateCount} · 失败 ${summary.failedGateCount} · 未评估 ${summary.notEvaluatedGateCount || 0} · 限制链路 ${localizedCouplingLabel(limiting?.id, locale)}`
+    : `Pass ${summary.passedGateCount} · Review ${summary.reviewGateCount} · Fail ${summary.failedGateCount} · Not evaluated ${summary.notEvaluatedGateCount || 0} · Limiting pathway ${localizedCouplingLabel(limiting?.id, locale)}`;
   const water = document.createElement("div");
+  const numberOrUnknown = (value, digits) => Number.isFinite(value) ? format(value, digits) : (locale === "zh" ? "未评估" : "not evaluated");
   water.textContent = locale === "zh"
-    ? `水量未闭合余项 ${format(state.waterPartition?.residualPctOfInput || 0, 3)}% · 地下补给 ${format((state.waterPartition?.groundwaterRechargeVolumeM3 || 0) / 1e6, 1)} 百万 m³/yr`
-    : `Unresolved water residual ${format(state.waterPartition?.residualPctOfInput || 0, 3)}% · Recharge ${format((state.waterPartition?.groundwaterRechargeVolumeM3 || 0) / 1e6, 1)} million m³/yr`;
+    ? `局地水量残差：平均绝对值 ${numberOrUnknown(state.diagnostics?.meanAbsoluteRecomputedWaterResidualMm, 4)} · 最大绝对值 ${numberOrUnknown(state.diagnostics?.maximumAbsoluteRecomputedWaterResidualMm, 4)} mm/yr`
+    : `Local water residual: mean absolute ${numberOrUnknown(state.diagnostics?.meanAbsoluteRecomputedWaterResidualMm, 4)} · maximum absolute ${numberOrUnknown(state.diagnostics?.maximumAbsoluteRecomputedWaterResidualMm, 4)} mm/yr`;
+  const evidence = document.createElement("div");
+  const checked = state.evidence;
+  const invalidCount = Object.values(checked?.invalidFields || {}).reduce((sum, count) => sum + count, 0);
+  evidence.textContent = checked ? (locale === "zh"
+    ? `${checked.spatialSampleStride === 1 ? "全网格检查" : "系统抽样"} ${checked.sampledCellCount}/${checked.totalCellCount} · 陆地样本 ${summary.sampledLandCellCount} · 无效字段记录 ${invalidCount}`
+    : `${checked.spatialSampleStride === 1 ? "Full grid" : "Systematic sample"} ${checked.sampledCellCount}/${checked.totalCellCount} · Land samples ${summary.sampledLandCellCount} · Invalid field records ${invalidCount}`)
+    : (locale === "zh" ? "缺少检查范围记录" : "Check coverage unavailable");
   const boundary = document.createElement("small");
   boundary.textContent = locale === "zh"
     ? "门控衡量内部约束与联动方向，不代表完成现场校准或专业认证。"
     : "Gates assess internal constraints and coupling direction; they do not imply field calibration or professional certification.";
-  physicalCouplingReadout.append(heading, gateLine, water, boundary);
+  physicalCouplingReadout.append(heading, gateLine, water, evidence, boundary);
+  const network = state.routingNetwork;
+  if (network) {
+    const line = document.createElement("div");
+    line.textContent = Number.isFinite(network.sourceAreaKm2) ? (locale === "zh"
+      ? `汇流面积账本：源项 ${numberOrUnknown(network.sourceAreaKm2, 4)} · 出流口 ${numberOrUnknown(network.outletAreaKm2, 4)} · 差额 ${numberOrUnknown(network.outletResidualKm2, 6)} km²（${network.areaConvention === "all-grid-cell-support" ? "全网格源项" : "陆地源项"}）`
+      : `Area ledger: source ${numberOrUnknown(network.sourceAreaKm2, 4)} · outlets ${numberOrUnknown(network.outletAreaKm2, 4)} · difference ${numberOrUnknown(network.outletResidualKm2, 6)} km² (${network.areaConvention === "all-grid-cell-support" ? "all-cell support" : "land support"})`)
+      : (locale === "zh" ? `全网汇流检查：${network.reason || "未评估"}` : `Full routing audit: ${network.reason || "not evaluated"}`);
+    physicalCouplingReadout.append(line);
+  }
+  const details = document.createElement("details");
+  const title = document.createElement("summary");
+  title.textContent = locale === "zh" ? "检查项目与异常记录" : "Checks and invalid records";
+  const list = document.createElement("ul");
+  const gateLabels = {
+    "routing-acyclicity": "汇流网络无环性", "contributing-area-closure": "局地与出口汇流面积守恒",
+    "numerical-data-integrity": "数值与字段完整性", "water-mass-closure": "局地年度水量闭合",
+    "evapotranspiration-bounds": "蒸散与可用水量", "energy-demand-bounds": "蒸散能量筛查范围",
+    "downslope-routing": "下坡流向", "accumulation-continuity": "分流支路汇流量",
+    "raster-area-closure": "网格面积闭合", "orographic-response": "地形降水响应", "wildlife-capacity": "种群与承载量"
+  };
+  const statusLabels = locale === "zh"
+    ? { pass: "通过", review: "复核", fail: "失败", "not-evaluated": "未评估" }
+    : { pass: "Pass", review: "Review", fail: "Fail", "not-evaluated": "Not evaluated" };
+  for (const item of state.gates || []) {
+    const row = document.createElement("li");
+    row.textContent = `${statusLabels[item.status] || item.status}: ${locale === "zh" ? gateLabels[item.id] || item.label : item.label}`;
+    list.append(row);
+  }
+  for (const item of checked?.invalidExamples || []) {
+    const row = document.createElement("li");
+    row.textContent = `${item.field}${item.index == null ? "" : `[${item.index}]`}: ${item.value}`;
+    list.append(row);
+  }
+  for (const item of network?.examples || []) {
+    const row = document.createElement("li");
+    const index = item.index;
+    row.textContent = `${locale === "zh" ? "网格" : "Cell"} ${index} (${index % model.n}, ${Math.floor(index / model.n)}): ${item.reason}`;
+    list.append(row);
+  }
+  details.append(title, list); physicalCouplingReadout.append(details);
   if (typeof globalThis !== "undefined") globalThis.__geoLabPhysicalCoupling = state;
 }
 
@@ -3279,7 +3419,9 @@ function localizedCouplingLabel(id, locale) {
     "water-geomorphology": { zh: "水动力—地貌", en: "water-geomorphology" },
     "ecology-stability": { zh: "生态—稳定性", en: "ecology-stability" },
     "human-water": { zh: "设施—水量", en: "human-water" },
-    "water-ecology": { zh: "水量—生态", en: "water-ecology" }
+    "water-ecology": { zh: "水量—生态", en: "water-ecology" },
+    "water-mass-movement": { zh: "水分—坡体失稳", en: "water-mass-movement" },
+    "built-flood": { zh: "硬化地表—洪水", en: "built-flood" }
   };
   return labels[id]?.[locale] || id || (locale === "zh" ? "未识别" : "unresolved");
 }
@@ -5062,6 +5204,7 @@ function exportQualityReport() {
           meanActualEvapotranspiration: model.stats.meanActualEvapotranspiration,
           meanWaterBalance: model.stats.meanWaterBalance,
           waterBudget: model.stats.waterBudget,
+          terminalBasin: model.stats.terminalBasin ?? null,
           infrastructureBudget: model.stats.infrastructureBudget,
           hazards: model.stats.hazards,
           timeProgression: model.stats.timeProgression,

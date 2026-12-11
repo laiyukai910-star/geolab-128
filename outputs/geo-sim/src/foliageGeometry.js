@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { detailRank } from "./assetDetail.js";
 
 // Render-only botanical structure. Branch/leaf counts do not represent biomass.
 export function createFoliageGeometry(conifer, quality, variant = 0, completeTree = false) {
   const distant = quality === "distant";
-  const tier = quality === "exhaustive" ? 2 : quality === "ultra" ? 1 : 0;
+  const tier = distant ? 0 : detailRank(quality);
   let seed = (1937 + variant * 65537 + (conifer ? 971 : 0)) >>> 0;
   const random = () => {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;

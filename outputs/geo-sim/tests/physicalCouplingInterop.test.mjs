@@ -33,8 +33,31 @@ assert.ok(model.stats.meanVaporPressureDeficitKPa >= 0);
 
 const coupling = model.physicalCoupling;
 assert.equal(coupling.type, "geolab-physical-coupling-state");
-assert.equal(coupling.gates.length, 8);
-assert.equal(coupling.couplings.length, 8);
+assert.equal(coupling.gates.length, 11);
+assert.equal(coupling.couplings.length, 10);
+// Two links were added for geographic features that drove a hazard the ledger did not yet follow: wetness
+// against slope failure and paving against flood hazard. Each carries its own measured evidence, and each
+// names the fields it links, so the ledger can be read without guessing which systems were related.
+for (const id of ["water-mass-movement", "built-flood"]) {
+  const link = coupling.couplings.find((item) => item.id === id);
+  assert.ok(link, `the ledger must carry the ${id} link`);
+  assert.ok(link.signals.length >= 4, `${id} must name the geographic fields it links`);
+  assert.ok(link.score > 0 && link.score <= 1, `${id} must carry a measured score`);
+}
+// The evidence is a land-cell correlation: measured over every cell it mostly reports the land/sea split,
+// because both fields are zero at sea, which turned a negative relationship into +0.56 in review.
+for (const [key, expected] of [["wetnessLandslideCorrelation", "positive"], ["imperviousFloodCorrelation", "positive"],
+  ["droughtFireCorrelation", "negative"], ["slopeLandslideCorrelation", "neutral"]]) {
+  const value = coupling.diagnostics[key];
+  assert.ok(Number.isFinite(value), `the ledger must publish the ${key} measurement`);
+  if (expected === "positive") assert.ok(value > 0.1, `${key} should be positive on land, measured ${value}`);
+  if (expected === "negative") assert.ok(value < -0.1, `${key} should be negative on land, measured ${value}`);
+  if (expected === "neutral") assert.ok(Math.abs(value) < 0.1, `${key} should be near zero on land, measured ${value}`);
+}
+// A link the evidence does not support is published as a measurement, not claimed as a coupling.
+assert.ok(!coupling.couplings.some((item) => item.id === "drought-fire"),
+  "drought to fire measures negative on land here, so it must not be claimed as a coupling");
+assert.equal(coupling.summary.activeCouplingCount, 10);
 assert.equal(coupling.summary.failedGateCount, 0);
 assert.ok(coupling.summary.processIntegrityIndex > 0.75);
 assert.ok(coupling.summary.couplingIntegrityIndex > 0.65);
@@ -56,10 +79,13 @@ assert.equal(gateById(mfdModel, "accumulation-continuity").status, "pass");
 
 const report = buildPhysicalCouplingReport(model, params);
 assert.equal(report.map.areaKm2, 16384);
-assert.equal(report.summary.activeCouplingCount, 8);
+assert.equal(report.summary.activeCouplingCount, 10);
 const csv = makePhysicalCouplingCSV(report);
 assert.ok(csv.startsWith("record_type,id,label,status,score,evidence_or_signals"));
-assert.equal(csv.trim().split("\n").length, 17);
+// One header row, one row per gate and per coupling, then the evidence, diagnostics and network records.
+// Derived rather than counted by hand, so adding a link does not require editing this line.
+assert.equal(csv.trim().split("\n").length, 1 + coupling.gates.length + coupling.couplings.length + 3);
+assert.ok(csv.includes('sampling-and-integrity'));
 
 assert.equal(chooseEngineResolution(128, ENGINE_EXPORT_PROFILES.unity.allowedResolutions), 129);
 assert.equal(chooseEngineResolution(128, ENGINE_EXPORT_PROFILES.unreal.allowedResolutions), 127);

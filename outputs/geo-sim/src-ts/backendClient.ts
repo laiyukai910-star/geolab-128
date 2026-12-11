@@ -1,3 +1,5 @@
+import { wireCellNamed } from "./wireLayers.js";
+
 const API_VERSION = "1.0";
 const DEFAULT_AUDIT_RESOLUTION = 96;
 const REQUEST_TIMEOUT_MS = 35_000;
@@ -58,7 +60,10 @@ export interface BackendOptions {
   includeLayers?: boolean;
   authoritativeSurfaceLayers?: boolean;
   fetchImpl?: FetchLike;
-  kernelTransport?: KernelTransport;
+  // Callers compute this as `endpoint ? undefined : transport`, so an explicit undefined means the same
+  // thing as omitting it: fall back to the default transport. Saying so is what lets the worker pass the
+  // value straight through under exactOptionalPropertyTypes.
+  kernelTransport?: KernelTransport | undefined;
 }
 
 export interface KernelTransport {
@@ -309,10 +314,10 @@ function buildSubsurfaceInput(
     5_000
   );
   const aquiferThicknessM = bedrockDepthM.map((depth, index) =>
-    clamp(depth - soilDepthM[index], 0.1, 5_000)
+    clamp(depth - wireCellNamed(soilDepthM, index, "Soil depth layer"), 0.1, 5_000)
   );
   const initialStorageFraction = aquiferThicknessM.map((thickness, index) =>
-    clamp(1 - Math.max(0, waterTableDepthM[index] - soilDepthM[index]) / Math.max(0.1, thickness), 0, 1)
+    clamp(1 - Math.max(0, wireCellNamed(waterTableDepthM, index, "Water table layer") - wireCellNamed(soilDepthM, index, "Soil depth layer")) / Math.max(0.1, thickness), 0, 1)
   );
   return {
     soilDepthM,

@@ -1,3 +1,5 @@
+import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
+
 export const ROCK_SCAN_URL = new URL("../assets/scanned/rock-09-detail.glb", import.meta.url).href;
 export const ROCK_SCAN_DISTANT_URL = new URL("../assets/scanned/rock-09-distant.glb", import.meta.url).href;
 
@@ -10,9 +12,13 @@ export function disposeScannedAsset(asset) {
 }
 
 export class ScannedAssetLibrary {
-  constructor(loader = null) {
+  constructor(loader = null, options = {}) {
+    // Filtering is the one sampled-texture control the pipeline owns: the scan is drawn small and
+    // inspected large, and at the grazing angles a close orbit produces, 8x is not enough.
+    const requested = Number(options.maxAnisotropy);
+    this.maxAnisotropy = Number.isFinite(requested) ? Math.max(1, Math.min(16, Math.floor(requested))) : 8;
     this.loader = loader; this.pending = null; this.asset = null; this.disposed = false;
-    this.stats = {status:"idle",source:"Poly Haven Rock 09",license:"CC0-1.0"};
+    this.stats = {status:"idle",source:"Poly Haven Rock 09",license:"CC0-1.0",maxAnisotropy:this.maxAnisotropy};
   }
   async loadRock() {
     if (this.disposed) throw new Error("Asset library is disposed");
@@ -45,7 +51,12 @@ export class ScannedAssetLibrary {
     geometry.userData.sharedGeometryCacheOwned = true;
     material.userData.scannedLibraryOwned = true;
     material.vertexColors = false; material.color.set(0xffffff);
-    for (const key of ["map","normalMap","roughnessMap","metalnessMap","aoMap"]) if(material[key]) material[key].anisotropy=8;
+    for (const key of ["map","normalMap","roughnessMap","metalnessMap","aoMap"]) if(material[key]) material[key].anisotropy=this.maxAnisotropy;
+    // The photographed maps carry the rock's own colour, normal and roughness, and nothing here
+    // replaces them. The finish adds only what a bare scan cannot know: dust gathering on the upward
+    // faces, lichen in the lower crevices, and a mineral grain that survives the 2K maps being
+    // minified on a distant instance. Its proportions come from the scan's own measured bounds.
+    applyAssetSurfaceFinish(material,"mineral",{kind:"fractured-rock",bounds:geometry.boundingBox});
     try {
       const distant=await load(ROCK_SCAN_DISTANT_URL);distant.scene.updateMatrixWorld(true);
       const distantMeshes=[];

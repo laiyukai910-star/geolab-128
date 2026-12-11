@@ -1,16 +1,27 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    // ES2023 gives the typed layer the standard library the browser runtime already has: Array.findLast,
+    // Object.groupBy-free but HashbangGrammar, change-array-by-copy (toSorted/toReversed/with) and the
+    // rest. The emitted application JavaScript is produced by esbuild for chrome120, so this target
+    // governs what the typed modules may call, not what ships.
+    "target": "ES2023",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2023", "DOM"],
     "strict": true,
     "noEmit": true,
-    "noUncheckedIndexedAccess": false,
-    "exactOptionalPropertyTypes": false,
+    // The two strictness flags this project was still missing. Every wire layer, raster band and grid
+    // read in the typed layer is an indexed access, so an out-of-range read is the failure mode that
+    // matters most here: without these it produced `undefined`, which then compared false against every
+    // bound and passed validation. Reads now go through src-ts/wireLayers.ts, which reports the cell.
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
     "useUnknownInCatchVariables": true,
     "forceConsistentCasingInFileNames": true,
     "skipLibCheck": false,
+    // The application layer under src/ is plain JavaScript and is not type-checked: doing so reports
+    // about 5,800 errors, so it is a migration of its own rather than a compiler setting. The typed
+    // computation and transport boundary is src-ts/.
     "allowJs": true,
     "checkJs": false
   },

@@ -118,7 +118,7 @@ assert.equal(left.mesh.geometry.getAttribute("terrainStructure").array.BYTES_PER
     "writing the packed bytes straight into the array must be exact");
 }
 assert.equal(left.mesh.material.userData.terrainSurface.uniforms.geoSurfaceEnabled.value, 1);
-assert.equal(left.mesh.material.userData.terrainSurface.version, 4);
+assert.equal(left.mesh.material.userData.terrainSurface.version, 6);
 assert.ok(left.mesh.material.userData.terrainSurface.wavelengthsM.includes(0.002));
 assert.deepEqual(left.mesh.material.userData.terrainSurface.structureRangesM, { jointSpacing: [0.02, 20], bedThickness: [0.01, 50] });
 const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
@@ -128,6 +128,76 @@ assert.match(shader.fragmentShader, /geoPerturbNormal\(normal, geoHeight\)/);
 assert.match(shader.vertexShader, /vGeoStructure = terrainStructure/);
 assert.match(shader.fragmentShader, /geoUnpackLog\(vGeoStructure\.x, GEO_JOINT_SPACING_RANGE_M\)/);
 assert.match(shader.fragmentShader, /geoUnpackLog\(vGeoStructure\.y, GEO_BED_THICKNESS_RANGE_M\)/);
+// The surface follows the landform processes the scenario declares, and recovers true ground slope from
+// the shading normal by removing the vertical exaggeration that the display applies.
+assert.match(shader.fragmentShader, /vec3 geoTrueN = geoTrueNormal\(vNormal\)/, "slope must come from the shading normal");
+assert.match(shader.fragmentShader, /worldNormal\.x \/ k, worldNormal\.y, worldNormal\.z \/ k/, "the exaggeration must be removed from the normal");
+for (const [process, marker] of [
+  ["aeolian", /ripplePhase = dot\(p\.xz, geoWind\)/],
+  ["karst", /fluteCut = \(1\.0 - smoothstep\(0\.04, 0\.18/],
+  ["glacial", /striation = geoFilteredNoise/],
+  ["evaporite", /crustRidge = \(1\.0 - smoothstep\(0\.02, 0\.14/],
+  ["badlands", /rillCut = \(1\.0 - smoothstep\(0\.07, 0\.24/],
+  ["volcanic", /clinkerMask = geoSteep \* smoothstep/],
+  ["travertine", /cement = rim \* smoothstep/],
+  ["fluvial", /scour = geoFilteredNoise/],
+  ["banded strata", /ledge = smoothstep\(0\.35, 0\.5/],
+  ["columnar jointing", /columnEdge = \(1\.0 - smoothstep\(0\.015, 0\.08/],
+  ["frost shattering", /shardEdge = smoothstep\(0\.55, 0\.85/],
+  ["cut terraces", /riser = 1\.0 - smoothstep\(0\.02, 0\.12/]
+]) {
+  assert.match(shader.fragmentShader, marker, `the ${process} surface is missing`);
+}
+// Every process block is gated by its own weight, so a scenario that declares none draws what it drew
+// before rather than every pattern at once.
+assert.equal((shader.fragmentShader.match(/if \(geoProcess[ABC]\.[xyzw] > 0\.01\)/g) || []).length, 12,
+  "each of the twelve processes must be gated by its own weight");
+{
+  const { updateTerrainSurfaceMaterial, createTerrainSurfaceMaterial } = await import("../src/terrainSurfaceMaterial.js");
+  const surface = createTerrainSurfaceMaterial();
+  const { uniforms } = surface.userData.terrainSurface;
+  assert.equal(surface.userData.terrainSurface.version, 6);
+  assert.deepEqual(surface.userData.terrainSurface.processes.names,
+    ["aeolian", "karst", "glacial", "evaporite", "badlands", "volcanic", "travertine", "fluvial",
+      "banded strata", "columnar jointing", "frost shattering", "cut terraces"]);
+  // A reference whose defining process reached no gate would show the generic surface while claiming
+  // the landform, so each of these must express at least one declared process.
+  for (const [preset, slot, name] of [
+    ["namib_sossusvlei", "a0", "aeolian"],
+    ["guilin_lijiang", "a1", "karst"],
+    ["yosemite_valley", "a2", "glacial"],
+    ["salar_de_uyuni", "a3", "evaporite"],
+    ["zhangye_danxia", "c0", "banded strata"],
+    ["giants_causeway", "c1", "columnar jointing"],
+    ["bryce_canyon_hoodoos", "c2", "frost shattering"],
+    ["machu_picchu_andenes", "c3", "cut terraces"],
+    ["mount_fuji", "b1", "volcanic"],
+    ["pamukkale_travertine", "b2", "travertine"]
+  ]) {
+    const probe = createTerrainSurfaceMaterial();
+    updateTerrainSurfaceMaterial(probe, { seaLevel: 0, verticalScale: 1, scenicPreset: preset }, "landscape");
+    const { uniforms: probeUniforms } = probe.userData.terrainSurface;
+    const values = [...probeUniforms.geoProcessA.value.toArray(), ...probeUniforms.geoProcessB.value.toArray(), ...probeUniforms.geoProcessC.value.toArray()];
+    const index = {a0: 0, a1: 1, a2: 2, a3: 3, b0: 4, b1: 5, b2: 6, b3: 7, c0: 8, c1: 9, c2: 10, c3: 11}[slot];
+    assert.ok(values[index] > 0.2,
+      `${preset} declares ${name} but the shader received ${values[index]} for it`);
+  }
+  // A dune reference declares wind alignment; the shader has to receive it as a bearing, not as zero.
+  updateTerrainSurfaceMaterial(surface, { seaLevel: 0, verticalScale: 1, scenicPreset: "namib_sossusvlei" }, "landscape");
+  assert.ok(uniforms.geoProcessA.value.x > 0.5, `the dune reference must weight the aeolian surface, got ${uniforms.geoProcessA.value.x}`);
+  const bearing = Math.atan2(uniforms.geoWind.value.y, uniforms.geoWind.value.x) * 180 / Math.PI;
+  const expected = ((235 % 360) + 360) % 360;
+  assert.ok(Math.abs(((bearing - expected + 540) % 360) - 180) < 1,
+    `the wind bearing must follow the reference's alignment: ${bearing.toFixed(1)} vs ${expected}`);
+  // A volcanic reference weights the volcanic surface and nothing else.
+  const volcanic = createTerrainSurfaceMaterial();
+  updateTerrainSurfaceMaterial(volcanic, { seaLevel: 0, verticalScale: 1, scenicPreset: "mount_fuji" }, "landscape");
+  assert.ok(volcanic.userData.terrainSurface.uniforms.geoProcessB.value.y > 0.5, "the cone reference must weight the volcanic surface");
+  assert.equal(volcanic.userData.terrainSurface.uniforms.geoProcessA.value.x, 0, "a cone is not a dune field");
+  // An analytical layer turns the whole surface off, processes included.
+  updateTerrainSurfaceMaterial(surface, { seaLevel: 0, verticalScale: 1, scenicPreset: "namib_sossusvlei" }, "slope");
+  assert.equal(uniforms.geoSurfaceEnabled.value, 0);
+}
 const scientificBefore = structuredClone(renderer.model);
 renderer.viewMode = "slope";
 renderer.buildTerrainMesh();

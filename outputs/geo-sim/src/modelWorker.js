@@ -80,6 +80,10 @@ async function reconcileRustAuthoritativeLayers(model, params, endpoint) {
     setAuthorityState(model, skippedRustAuthoritativeState(model, "disabled-by-scenario", transportName));
     return model;
   }
+  if (model.terminalBasin) {
+    setAuthorityState(model, skippedRustAuthoritativeState(model, "Rust routing does not accept an inland terminal", transportName));
+    return model;
+  }
   if (model.n > MAX_AUTHORITATIVE_RESOLUTION) {
     setAuthorityState(model, skippedRustAuthoritativeState(
       model,
@@ -102,7 +106,12 @@ async function reconcileRustAuthoritativeLayers(model, params, endpoint) {
         kernelTransport
       }
     );
-    applyRustAuthoritativeSurfaceLayers(model, verification);
+    const seaLevel = Number(params.seaLevel);
+    applyRustAuthoritativeSurfaceLayers(
+      model,
+      verification,
+      Number.isFinite(seaLevel) ? { seaLevel } : {}
+    );
     model.kernelExecutionRuntimeMs = verification.durationMs;
     model.runtimeMs = (Number(model.runtimeMs) || 0) + verification.durationMs;
     return refreshModelAfterKernelIntegration(model, params);

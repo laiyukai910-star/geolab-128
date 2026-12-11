@@ -18,7 +18,7 @@ const { FoliageInstances } = await import("../src/foliageInstances.js");
 const { REBUILT_FACILITY_KINDS } = await import("../src/facilityGeometry.js");
 for (const kind of REBUILT_FACILITY_KINDS) {
   let previousCount = 0;
-  for (const quality of ["high", "ultra", "exhaustive"]) {
+  for (const quality of ["high", "ultra", "exhaustive", "closeup"]) {
     const geometry = createProceduralGeometry(kind, quality);
     assert.equal(geometry.userData.facilityRebuild.kind, kind);
     assert.equal(geometry.attributes.constructionResponse.count,geometry.attributes.position.count);
@@ -53,7 +53,7 @@ for (const kind of PROCEDURAL_ASSET_KINDS) {
 
 for (const kind of ["fractured-rock", "talus-cluster"]) {
   let vertices = 0;
-  for (const quality of ["high", "ultra", "exhaustive"]) {
+  for (const quality of ["high", "ultra", "exhaustive", "closeup"]) {
     const geometry = createProceduralGeometry(kind, quality);
     assert.ok(geometry.attributes.position.count > vertices, 'mineral refinement must add surface detail');
     vertices = geometry.attributes.position.count;
@@ -107,7 +107,7 @@ for (const kind of ["process-tank", "setback-tower", "fluted-trunk"]) {
 
 for (const kind of ["broadleaf-canopy", "layered-conifer"]) {
   let lastCount = 0;
-  for (const quality of ["high", "ultra", "exhaustive"]) {
+  for (const quality of ["high", "ultra", "exhaustive", "closeup"]) {
     const geometry = createProceduralGeometry(kind, quality, 1);
     const repeat = createProceduralGeometry(kind, quality, 1);
     const other = createProceduralGeometry(kind, quality, 2);

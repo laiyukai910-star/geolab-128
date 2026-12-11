@@ -34,7 +34,7 @@ export function speciesBotanicalKind(profile) {
 }
 
 export function createBotanicalGeometry(kind, quality, variant = 0, profile = null) {
-  const tier = quality === "distant" ? 0 : quality === "exhaustive" ? 3 : quality === "ultra" ? 2 : 1;
+  const tier = quality === "distant" ? 0 : quality === "closeup" ? 4 : quality === "exhaustive" ? 3 : quality === "ultra" ? 2 : 1;
   const form = profile?.form;
   const close = !profile || tier >= 2;
   const positions = [], colors = [], uvs = [], leafMask = [], indices = [];

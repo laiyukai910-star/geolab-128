@@ -16,25 +16,33 @@ assert.equal(ASSET_PIPELINE_SCHEMA_VERSION, 3);
 assert.deepEqual(foliageDetailProfile("high"), { maximumDetail: 128, pixelThreshold: 16 });
 assert.deepEqual(foliageDetailProfile("ultra"), { maximumDetail: 256, pixelThreshold: 12 });
 assert.deepEqual(foliageDetailProfile("exhaustive"), { maximumDetail: 384, pixelThreshold: 10 });
+assert.deepEqual(foliageDetailProfile("closeup"), { maximumDetail: 512, pixelThreshold: 8 });
 assert.deepEqual(foliageDetailProfile(undefined), foliageDetailProfile("ultra"));
 
 const high = proceduralDetailProfile("high");
 const ultra = proceduralDetailProfile("ultra");
 const exhaustive = proceduralDetailProfile("exhaustive");
+const closeup = proceduralDetailProfile("closeup");
 for (const field of ["radial", "curve", "lobes", "bars", "repetitions", "surfaceSegments", "organicSubdivision", "bevelSegments"]) {
   assert.ok(high[field] < ultra[field], `${field} must increase from high to ultra`);
   assert.ok(ultra[field] < exhaustive[field], `${field} must increase from ultra to exhaustive`);
+  assert.ok(exhaustive[field] < closeup[field], `${field} must increase from exhaustive to closeup`);
 }
 
 const highBudget = createRenderDetailBudgetPlan({ n: 4096, renderDetailQuality: "high" });
 const ultraBudget = createRenderDetailBudgetPlan({ n: 4096, renderDetailQuality: "ultra" });
 const exhaustiveBudget = createRenderDetailBudgetPlan({ n: 4096, renderDetailQuality: "exhaustive" });
+const closeupBudget = createRenderDetailBudgetPlan({ n: 4096, renderDetailQuality: "closeup" });
 assert.match(exhaustiveBudget.mode, /typed-adaptive-asset-budget-exhaustive-v3/);
+assert.match(closeupBudget.mode, /typed-adaptive-asset-budget-closeup-v3/);
 assert.ok(highBudget.terrainDetailStep > ultraBudget.terrainDetailStep);
 assert.ok(ultraBudget.terrainDetailStep > exhaustiveBudget.terrainDetailStep);
+assert.ok(exhaustiveBudget.terrainDetailStep > closeupBudget.terrainDetailStep);
 assert.ok(highBudget.maxVegetationInstances < ultraBudget.maxVegetationInstances);
 assert.ok(ultraBudget.maxVegetationInstances < exhaustiveBudget.maxVegetationInstances);
+assert.ok(exhaustiveBudget.maxVegetationInstances < closeupBudget.maxVegetationInstances);
 assert.equal(block3DRendererFacilityTypes("exhaustive"), null);
+assert.equal(block3DRendererFacilityTypes("closeup"), null);
 assert.ok(block3DRendererFacilityTypes("ultra").includes("observatory"));
 
 assert.equal(proceduralMaterialClass("broadleaf-canopy"), "organic");
@@ -42,6 +50,15 @@ assert.equal(proceduralMaterialClass("wildlife-torso"), "wildlife");
 assert.equal(proceduralMaterialClass("rippled-water"), "water");
 assert.equal(proceduralMaterialClass("curtain-wall"), "glass");
 assert.equal(proceduralMaterialClass("crane-boom"), "metal");
+// Surfaces that used to fall through to the masonry default: a sleeper and a screen drew mortar
+// joints, a pitch drew them across grass, and a roof took the wall profile.
+assert.equal(proceduralMaterialClass("rail-sleeper"), "organic");
+assert.equal(proceduralMaterialClass("windbreak-screen"), "organic");
+assert.equal(proceduralMaterialClass("market-awning"), "organic");
+assert.equal(proceduralMaterialClass("stadium-field"), "organic");
+assert.equal(proceduralMaterialClass("hipped-roof"), "mineral");
+assert.equal(proceduralMaterialClass("crowned-road"), "masonry", "a paved surface keeps the cementitious profile");
+assert.ok(proceduralMaterialProfile("hipped-roof").roughness > proceduralMaterialProfile("curtain-wall").roughness);
 assert.notDeepEqual(proceduralMaterialProfile("rippled-water"), proceduralMaterialProfile("fractured-rock"));
 for (const kind of ["fractured-rock", "broadleaf-canopy", "rippled-water", "curtain-wall", "crane-boom", "wildlife-torso"]) {
   const profile = proceduralMaterialProfile(kind);
@@ -74,7 +91,9 @@ console.log(JSON.stringify({
   passed: true,
   schemaVersion: ASSET_PIPELINE_SCHEMA_VERSION,
   exhaustive,
+  closeup,
   exhaustiveBudget,
+  closeupBudget,
   sampledVariantCount: new Set(firstPass).size,
   materialClasses: diagnostics.materialClasses
 }, null, 2));

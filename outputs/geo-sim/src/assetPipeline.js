@@ -45,10 +45,14 @@ const ORGANIC_KINDS = /* @__PURE__ */ new Set([
   "roof-garden",
   "garden-court",
   "bioswale",
-  "firebreak-strip"
+  "firebreak-strip",
+  "rail-sleeper",
+  "stadium-field",
+  "windbreak-screen",
+  "market-awning"
 ]);
 const WATER_KINDS = /* @__PURE__ */ new Set(["rippled-water", "wetland-ribbon"]);
-const GLASS_KINDS = /* @__PURE__ */ new Set(["curtain-wall", "greenhouse-bay", "observatory-dome"]);
+const GLASS_KINDS = /* @__PURE__ */ new Set(["curtain-wall", "greenhouse-bay"]);
 const MINERAL_KINDS = /* @__PURE__ */ new Set([
   "fractured-rock",
   "talus-cluster",
@@ -56,7 +60,8 @@ const MINERAL_KINDS = /* @__PURE__ */ new Set([
   "stone-retaining-wall",
   "quarry-bench",
   "levee",
-  "canal-bank"
+  "canal-bank",
+  "hipped-roof"
 ]);
 const METAL_KINDS = /* @__PURE__ */ new Set([
   "facade-fin",
@@ -79,7 +84,8 @@ const METAL_KINDS = /* @__PURE__ */ new Set([
   "electrical-gantry",
   "louver-screen",
   "cooling-rack",
-  "sluice-gate"
+  "sluice-gate",
+  "observatory-dome"
 ]);
 const TECHNICAL_KINDS = /* @__PURE__ */ new Set([
   "placement-beacon",
@@ -124,6 +130,20 @@ const QUALITY_PROFILES = {
     surfaceSegments: 40,
     organicSubdivision: 3,
     bevelSegments: 5
+  },
+  // One rung above `exhaustive`, for a model inspected at close range in the studio viewer. Every field
+  // keeps the same spacing the earlier rungs use, so a kind that derived a count from a profile field is
+  // finer here for the same reason it was finer at exhaustive, rather than by a bespoke number.
+  closeup: {
+    quality: "closeup",
+    radial: 64,
+    curve: 48,
+    lobes: 24,
+    bars: 30,
+    repetitions: 32,
+    surfaceSegments: 64,
+    organicSubdivision: 4,
+    bevelSegments: 8
   }
 };
 const MATERIAL_PROFILES = {
@@ -150,20 +170,20 @@ function material(materialClass, roughness, metalness, clearcoat, clearcoatRough
   });
 }
 function normalizeRenderDetailQuality(value) {
-  return value === "high" || value === "exhaustive" ? value : "ultra";
+  return value === "high" || value === "exhaustive" || value === "closeup" ? value : "ultra";
 }
 function proceduralDetailProfile(value) {
   return { ...QUALITY_PROFILES[normalizeRenderDetailQuality(value)] };
 }
 function foliageDetailProfile(value) {
   const quality = normalizeRenderDetailQuality(value);
-  return quality === "exhaustive" ? { maximumDetail: 384, pixelThreshold: 10 } : quality === "ultra" ? { maximumDetail: 256, pixelThreshold: 12 } : { maximumDetail: 128, pixelThreshold: 16 };
+  return quality === "closeup" ? { maximumDetail: 512, pixelThreshold: 8 } : quality === "exhaustive" ? { maximumDetail: 384, pixelThreshold: 10 } : quality === "ultra" ? { maximumDetail: 256, pixelThreshold: 12 } : { maximumDetail: 128, pixelThreshold: 16 };
 }
 function createRenderDetailBudgetPlan(input = {}) {
   const resolution = Math.max(1, Math.round(Number(input.n ?? input.resolution ?? 256) || 256));
   const quality = normalizeRenderDetailQuality(input.renderDetailQuality);
   const scale = adaptiveResolutionScale(resolution);
-  const profile = quality === "exhaustive" ? { multiplier: 6, subsurface: 224, terrain: 560, vegetation: 480, hazard: 320 } : quality === "ultra" ? { multiplier: 2.75, subsurface: 144, terrain: 360, vegetation: 300, hazard: 208 } : { multiplier: 1.2, subsurface: 84, terrain: 224, vegetation: 168, hazard: 112 };
+  const profile = quality === "closeup" ? { multiplier: 10, subsurface: 288, terrain: 720, vegetation: 620, hazard: 416 } : quality === "exhaustive" ? { multiplier: 6, subsurface: 224, terrain: 560, vegetation: 480, hazard: 320 } : quality === "ultra" ? { multiplier: 2.75, subsurface: 144, terrain: 360, vegetation: 300, hazard: 208 } : { multiplier: 1.2, subsurface: 84, terrain: 224, vegetation: 168, hazard: 112 };
   return {
     mode: `typed-adaptive-asset-budget-${quality}-v${ASSET_PIPELINE_SCHEMA_VERSION}`,
     quality,
@@ -181,7 +201,7 @@ function createRenderDetailBudgetPlan(input = {}) {
 }
 function block3DRendererFacilityTypes(value) {
   const quality = normalizeRenderDetailQuality(value);
-  if (quality === "exhaustive") return null;
+  if (quality === "exhaustive" || quality === "closeup") return null;
   return quality === "high" ? HIGH_FACILITY_TYPES : ULTRA_FACILITY_TYPES;
 }
 function proceduralMaterialClass(kind) {

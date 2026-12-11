@@ -50,6 +50,10 @@ results are not site-specific forecasts.
 - **Files:** Import GeoTIFF, CSV, JSON and GeoJSON where supported by each data layer. Export
   scenario settings, grid and vector data, quality reports, and terrain packages for Unity and
   Unreal. Those packages are not complete engine scenes.
+- **Models:** Browse the model library from the Layers drawer. Every procedural component, organism
+  morphotype, bundled CC0 model and the scanned rock reference can be opened in a studio viewer with
+  its geometry count, material class, licence and source, at any detail tier. The preview is drawn
+  with the material the sandbox uses, so what you inspect is what the map draws.
 
 ## Feature Gallery
 
@@ -62,9 +66,9 @@ with flow accumulation selected.
 
 ![Flow accumulation selected in the analysis drawer](media/workspace-flow.jpg)
 
-Three more scenic references have dedicated terrain generators. They are landform studies, not
-georeferenced copies of these places. Where rivers appear, they are routed from generated elevation
-and rainfall; the program does not prescribe the path of a named river.
+The scenic presets below use synthetic elevation profiles. They include shared summit levels
+for sandstone pillars, wind-aligned dune crests, and a low-relief salt pan. Rivers follow the
+calculated drainage network.
 
 **Yosemite Valley.** A broad glacial trough, steep granite walls and hanging tributary valleys,
 based on the [National Park Service geology summary](https://www.nps.gov/yose/learn/nature/geology.htm).
@@ -83,6 +87,33 @@ elevation scale is checked against the [Geospatial Information Authority of Japa
 height](https://web1.gsi.go.jp/WNEW/PRESS-RELEASE/keikaku61003.html). 16 km × 16 km, 256² grid.
 
 ![Generated Mount Fuji landform reference](media/scenic-fuji.jpg)
+
+**Zhangjiajie and Wulingyuan.** One sandstone plateau that its joint network has quarried into
+hundreds of slender columns. Every column top still carries a remnant of the same plateau surface and
+the clefts between them fall to a common floor, which is what separates this reference from the
+Guilin karst towers that stand on a river plain. The two names cover one massif, so they share a
+generator and differ only in column density. 32 km × 32 km, 256² grid.
+
+![Generated Zhangjiajie quartz-sandstone pillar forest](media/scenic-zhangjiajie.png)
+
+**The Namib and Sossusvlei.** A linear dune field whose crests run along the prevailing wind, with a
+clay pan cut into it. The dunes are asymmetric: a long windward ramp and a short lee slip face. The
+pan and the interdune corridors are flatter than anything the generic terrain path produces, and the
+reference carries no integrated drainage. 32 km × 32 km, 256² grid.
+
+![Generated Namib linear dune field with a clay pan](media/scenic-namib.png)
+
+**Salar de Uyuni.** A low-relief salt pan surrounded by alluvial fans and higher terrain.
+The model reports how much runoff reaches the basin floor. **Monument Valley.** A broad desert
+plain with isolated flat-topped buttes. Both examples use a 32 km × 32 km extent and a 256² grid.
+
+![Generated Monument Valley buttes on a desert plain](media/scenic-monument-valley.png)
+
+**Ha Long Bay.** The same tower karst as Guilin, drowned: the plain between the towers now stands
+below sea level, so each tower is a separate steep-sided island and the bay between them is water. The
+massif is not a coastline here, it is the only land there is. 32 km × 32 km, 256² grid.
+
+![Generated Ha Long Bay drowned karst island field](media/scenic-ha-long-bay.png)
 
 ## Example Workflow
 
@@ -190,6 +221,7 @@ review.
 Detailed method boundaries and checked behaviour:
 
 - [Terrain materials](docs/v1-readiness/TERRAIN_MATERIALS.md)
+- [Parameter catalogue](docs/v1-readiness/PARAMETER_LAYERS.md)
 - [Terrain, water and underground views](docs/v1-readiness/WORLD_VOLUME.md)
 - [Organisms, aquatic habitat and cave controls](docs/v1-readiness/BIOMES_AND_CAVES.md)
 - [River reconstruction](docs/v1-readiness/RIVER_RECONSTRUCTION.md)

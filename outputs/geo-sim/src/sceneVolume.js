@@ -1,18 +1,19 @@
 import * as THREE from "three";
+import { MATERIAL_FILTERING_GLSL } from "./materialFiltering.js";
 import { createGeologyMaterial } from "./geologyMaterial.js";
 import { createCaveDisplay, disposeCaveDisplay } from "./caveGeometry.js";
 import { createHabitatAssemblies, sessileHabitatSites } from "./habitatAssemblies.js";
 import { buildTerrainVolume, volumeDisplayConfig, sampleTerrainHeight, underwaterFocus, constrainTerrainCamera } from "./terrainVolume.js";
 import { createSky } from "./skyEnvironment.js";
 
-function createWaterMaterial(config) {
+export function createWaterMaterial(config) {
   const uniforms = { waterLevel: { value: config.seaLevel * config.verticalScale / 1000 },
     waterVerticalScale: { value: config.verticalScale }, waterTime: { value: 0 } };
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 0.24,
     transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide });
   material.forceSinglePass = true;
   material.userData.waterUniforms = uniforms;
-  material.customProgramCacheKey = () => "geolab-water-volume-v1";
+  material.customProgramCacheKey = () => "geolab-water-volume-v2";
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     const shared = `uniform float waterLevel; uniform float waterVerticalScale; uniform float waterTime;
@@ -25,23 +26,36 @@ function createWaterMaterial(config) {
         transformed.y=waterLevel;
         waterWorld=(modelMatrix*vec4(transformed,1.0)).xyz;`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", `#include <common>\n${shared}`)
+      .replace("#include <common>", `#include <common>\n${shared}\n${MATERIAL_FILTERING_GLSL}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
         if(waterDepthM<=0.0) discard;
         float attenuation=1.0-exp(-waterDepthM/18.0);
         diffuseColor.rgb=mix(vec3(0.10,0.42,0.43),vec3(0.015,0.12,0.20),attenuation);
-        float foam=(1.0-smoothstep(0.05,1.6,waterDepthM))*0.20;
+        vec2 waterP=waterWorld.xz*1000.0;
+        float foamPhase=dot(waterP,vec2(0.55,0.37))-waterTime*0.9;
+        float foamDetail=1.0-smoothstep(1.0,3.141593,fwidth(foamPhase));
+        float foam=(1.0-smoothstep(0.05,1.6,waterDepthM))
+          *smoothstep(0.65,0.95,0.5+0.5*sin(foamPhase))*foamDetail*0.20;
         diffuseColor.rgb+=foam;
         diffuseColor.a=mix(0.20,0.88,attenuation)*smoothstep(0.0,0.25,waterDepthM);`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor=clamp(0.16+(1.0-attenuation)*0.08+foam*0.8,0.12,0.45);`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         vec2 p=waterWorld.xz*1000.0;
         float footprint=max(length(dFdx(p)),length(dFdy(p)));
-        float farFade=1.0-smoothstep(3.0,18.0,footprint);
-        float fineFade=1.0-smoothstep(0.8,5.5,footprint);
-        float wave=sin(dot(p,vec2(0.34,0.08))-waterTime*1.2)*0.12*farFade;
-        float ripple=sin(dot(p,vec2(-0.4,1.05))+waterTime*1.6)*0.045*fineFade;
-        vec3 waterNormal=normalize(vec3(wave+ripple,1.0,wave*0.4-ripple));
-        normal=normalize(mat3(viewMatrix)*waterNormal)*(gl_FrontFacing?1.0:-1.0);`);
+        float wavePhase=dot(p,vec2(0.34,0.08))-waterTime*1.2;
+        float ripplePhase=dot(p,vec2(-0.4,1.05))+waterTime*1.6;
+        float capillaryPhase=dot(p,vec2(19.0,27.0))-waterTime*4.0;
+        float farFade=1.0-smoothstep(1.0,3.141593,fwidth(wavePhase));
+        float fineFade=1.0-smoothstep(1.0,3.141593,fwidth(ripplePhase));
+        float capillaryFade=1.0-smoothstep(1.0,3.141593,fwidth(capillaryPhase));
+        float wave=sin(wavePhase)*0.12*farFade;
+        float ripple=sin(ripplePhase)*0.045*fineFade;
+        float capillary=sin(capillaryPhase)*0.018*capillaryFade;
+        vec3 waterNormal=normalize(vec3(wave+ripple+capillary,1.0,wave*0.4-ripple+capillary*0.7));
+        vec3 waterBaseNormal=normal;
+        normal=normalize(mat3(viewMatrix)*waterNormal)*(gl_FrontFacing?1.0:-1.0);
+        roughnessFactor=materialFilteredRoughness(roughnessFactor,waterBaseNormal,normal);`);
   };
   return material;
 }

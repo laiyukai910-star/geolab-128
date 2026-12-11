@@ -91,6 +91,36 @@ no soluble-looking host yields no plan and the volume view keeps its generic cav
 inventing contacts. It remains illustrative geometry: it infers no cave from observations and
 changes no groundwater calculation.
 
+### One Column Aggregate
+
+A column's inference reliability, observed support and engineering risk are volume-weighted. That is what
+the volume's own rules already declared and what the column reasoning atlas computes, but the stored
+per-column arrays were a mean over layers, which weights a 20 m layer the same as a 35 m one. The result
+was two numbers for one quantity: the map, the cell inspector and the stored arrays on one side, the
+exported atlas CSV and the report summary on the other. Compared through the row's own `columnIndex`,
+the two differed by up to 0.0016 in reliability and 0.0141 in engineering risk before this change, and by
+nothing at all after it — the arrays are Float32Array and the atlas accumulates in double, so they now
+agree to the storage type's precision rather than approximately.
+
+The inference reads the column's evidence, not the layer's. Of the ten terms in the reliability blend only
+the depth term varies between the layers of one column, and only the borehole interval flags vary in the
+observed support, so the column part is computed once instead of once per voxel: the same arithmetic
+evaluated 16,384 times rather than 131,072 at 128² with eight layers. The voxel fields are bit-identical
+across the change, checked by building both engines in one process and comparing every voxel of
+`voxelInferenceReliability`, `voxelObservedSupport`, `voxelEvidenceMask` and `engineeringRisk`; the
+minimum build time over six interleaved rounds fell from 398.5 ms to 359.8 ms.
+
+The atlas is a pure function of the computed volume — its only other input, the map size, is read off the
+model — so it is built once per volume and cached in a WeakMap. The export and the report summary both ask
+for it, and the second caller now pays nothing instead of 78–103 ms.
+
+`tests/subsurfaceReasoning.test.mjs` holds the contract: atlas rows are ranked for triage rather than laid
+out in column order, so they must be a permutation of the columns and are compared through `columnIndex`;
+the stored aggregate must equal the exported one; an independently written volume-weighted recomputation
+must equal both; gross volume must split into solid and pore, and pore into water and air; a borehole must
+raise its own column's reliability by more than 0.3 while moving a distant column by less than 0.02; and
+building a CSV must not modify the cached atlas.
+
 ### Lateral Sediment Thickness
 
 The volume stores one reference depth-edge array, and every column used to be read against it, so a

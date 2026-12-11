@@ -14,14 +14,18 @@ registerHooks({
 const { REBUILT_FACILITY_KINDS, createFacilityGeometry } = await import("../src/facilityGeometry.js");
 const { Color, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } = await import("three");
 
-const QUALITY_TIERS = Object.freeze(["low", "ultra", "exhaustive"]);
+// The four tiers the application offers. This list used to read "low" for the cheapest rung: the factory's
+// own ternary treated anything that was not ultra or exhaustive as the cheapest tier, so a name the picker
+// never sends stood in for the base tier. The tier ladder is one contract now (src/assetDetail.js) and an
+// unknown tier means ultra, the authoring default, so the base rung is named for what it is.
+const QUALITY_TIERS = Object.freeze(["high", "ultra", "exhaustive", "closeup"]);
 const COLOR_ATTRIBUTES = Object.freeze(["color", "constructionResponse"]);
 // Measured, not assumed: every position coordinate of every kind at every tier lands in the unit
 // box because createFacilityGeometry centres then scales the merged mesh at the end (|v| <= 0.5).
 const NORMALIZED_BOUND = 0.5 + 1e-5;
 const ENVELOPE_BOUND = 1.2;
-// Floors are 75% of the smallest triangle count measured across low/ultra/exhaustive for that kind
-// (the low tier is always the binding one because refinement is strictly monotonic). The measured
+// Floors are 75% of the smallest triangle count measured across high/ultra/exhaustive for that kind
+// (the base tier is always the binding one because refinement is strictly monotonic). The measured
 // minima below were measured from generated meshes; re-measure when a kind is rebuilt.
 const MIN_TRIANGLES = Object.freeze({
   "setback-tower": 31320,      // measured 41760

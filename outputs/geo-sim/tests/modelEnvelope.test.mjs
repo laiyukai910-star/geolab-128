@@ -4,7 +4,7 @@ registerHooks({resolve(s,c,next){return next(s==='three'?new URL('../vendor/thre
 const THREE=await import('three');
 const {createFacilityGeometry}=await import('../src/facilityGeometry.js');
 const {createFoliageGeometry}=await import('../src/foliageGeometry.js');
-for(const conifer of [false,true]) for(const quality of ['high','ultra','exhaustive']) {
+for(const conifer of [false,true]) for(const quality of ['high','ultra','exhaustive','closeup']) {
   const tree=createFoliageGeometry(conifer,quality,3,true);
   assert.equal(tree.userData.foliage.completeTree,true);
   assert.ok(tree.userData.foliage.leafCount>500);
@@ -40,7 +40,7 @@ for(const angle of [0,0.7,Math.PI/2]) {
 assert.deepEqual(terrain.height,original,'render foundations must not alter terrain');
 assert.equal(createSiteFoundation(terrain,{x:2,z:0,sx:0.2,sz:0.3,ry:0},1),null);
 assert.equal(createSiteFoundation(terrain,{x:0,z:0,sx:0.2,sz:0.3,ry:0},NaN),null);
-for(const [tier,quality] of ['high','ultra','exhaustive'].entries()){
+for(const [tier,quality] of ['high','ultra','exhaustive','closeup'].entries()){
   const geometry=createFacilityGeometry('setback-tower',quality);
   const {normalization,windowOpenings,entrances}=geometry.userData.facilityRebuild;
   assert.ok(windowOpenings>50);assert.ok(entrances>0);
@@ -61,7 +61,7 @@ for(const kind of ['courtyard-midrise','l-plan-lowrise','sawtooth-industrial','c
   const geometry=createFacilityGeometry(kind,'high');assert.ok(geometry.userData.facilityRebuild.windowOpenings>0);geometry.dispose();
 }
 let previous=0;
-for(const quality of ['high','ultra','exhaustive']){
+for(const quality of ['high','ultra','exhaustive','closeup']){
   const geometry=createFoliageGeometry(false,quality,2);
   assert.ok(geometry.attributes.position.count>previous);previous=geometry.attributes.position.count;
   for(const attribute of Object.values(geometry.attributes))assert.ok(attribute.array.every(Number.isFinite));

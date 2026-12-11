@@ -4,6 +4,7 @@ import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.j
 import { buildingDetailParts } from "./facilityEnvelopeDetails.js";
 import { industrialDetailParts } from "./facilityIndustrialDetails.js";
 import { civilDetailParts } from "./facilityCivilDetails.js";
+import { detailRank } from "./assetDetail.js";
 
 export const REBUILT_FACILITY_KINDS = Object.freeze([
   "setback-tower", "courtyard-midrise", "l-plan-lowrise", "sawtooth-industrial",
@@ -18,8 +19,8 @@ export const REBUILT_FACILITY_KINDS = Object.freeze([
 // Normalized display envelopes retain existing placement transforms and pivots.
 export function createFacilityGeometry(kind, quality = "ultra") {
   if (!REBUILT_FACILITY_KINDS.includes(kind)) return null;
-  const tier = quality === "exhaustive" ? 2 : quality === "ultra" ? 1 : 0;
-  const radial = [16, 28, 44][tier], parts = [];
+  const tier = detailRank(quality);
+  const radial = [16, 28, 44, 64][tier], parts = [];
   let windowOpenings=0,entrances=0,windowFrames=0,drainRuns=0;
   const wall = 0xe7e4dc, trim = 0xf4f1e9, glass = 0x6d9cab, metal = 0x9eacb0;
   const put = (geometry, color, position = [0, 0, 0], rotation = [0, 0, 0], sink = parts) => {
