@@ -115,6 +115,7 @@ export function buildPhysicalCouplingState(model, params = {}) {
   const droughtFire = pairAccumulator();
   const slopeLandslide = pairAccumulator();
   const wetnessLandslide = pairAccumulator();
+  const subsurfaceLandslide = pairAccumulator();
   const imperviousFlood = pairAccumulator();
 
   for (let i = 0; i < len; i += stride) {
@@ -231,6 +232,15 @@ export function buildPhysicalCouplingState(model, params = {}) {
     addPair(droughtFire, drought, finite(model.hazards?.wildfireRisk?.[i], 0));
     addPair(slopeLandslide, slopeForHazard, landslide);
     addPair(wetnessLandslide, wetnessForHazard, landslide);
+    // Subsurface weakness the landslide equation already carries: fracture and liquefaction raise slope
+    // failure while root cohesion resists it. The ledger did not follow this chain even though the hazard
+    // formula reads both fields, so it is claimed here and probed by perturbation in the exported report.
+    const subsurfaceWeakness = clamp(
+      0.5 * (subsurfaceColumnValue(model, "columnFractureRisk", i, 0) + subsurfaceColumnValue(model, "columnLiquefactionRisk", i, 0)),
+      0,
+      1
+    );
+    addPair(subsurfaceLandslide, subsurfaceWeakness, landslide);
     addPair(imperviousFlood, finite(model.surface.imperviousFraction?.[i], 0), finite(model.hazards?.floodHazard?.[i], 0));
   }
 
@@ -261,6 +271,7 @@ export function buildPhysicalCouplingState(model, params = {}) {
   const droughtFireScore = positiveCorrelationScore(correlation(droughtFire), 0.5);
   const slopeLandslideScore = positiveCorrelationScore(correlation(slopeLandslide), 0.5);
   const wetnessLandslideScore = positiveCorrelationScore(correlation(wetnessLandslide), 0.5);
+  const subsurfaceLandslideScore = positiveCorrelationScore(correlation(subsurfaceLandslide), 0.5);
   const imperviousFloodScore = positiveCorrelationScore(correlation(imperviousFlood), 0.5);
   const ecologicalConsistencyScore = clamp(finite(model.landscapeNetwork?.geographicConsistency?.meanClimateVegetationConsistency, waterVegetationScore), 0, 1);
   const subsurfaceRechargeScore = subsurfaceRechargeConsistency(model);
@@ -312,6 +323,11 @@ export function buildPhysicalCouplingState(model, params = {}) {
     // against landslide risk) and a drought-to-fire link measures negative here (r = -0.253), because fuel
     // grows where it is wet; both are published as diagnostics rather than claimed as couplings.
     coupling("water-mass-movement", "Wetness and root cohesion to slope failure", geometricMean([wetnessLandslideScore, rootStabilityScore]), ["wetness index", "shear stress", "landslide risk", "root cohesion", "vegetation resilience"]),
+    // The landslide screen already reads fracture and liquefaction risk from the subsurface columns, but
+    // the ledger did not follow that chain. It is claimed here with the same kind of evidence as the other
+    // links: the correlation of subsurface weakness against landslide risk, and a driver perturbation in
+    // the exported report.
+    coupling("subsurface-hazards", "Subsurface weakness to slope failure", geometricMean([subsurfaceLandslideScore, wetnessLandslideScore]), ["fracture risk", "liquefaction risk", "pore pressure", "landslide risk"]),
     coupling("built-flood", "Built surface to flood hazard", geometricMean([imperviousFloodScore, waterClosureScore]), ["imperviousness", "runoff coefficient", "flow accumulation", "flood hazard", "retention"])
   ];
 
@@ -366,6 +382,7 @@ export function buildPhysicalCouplingState(model, params = {}) {
       droughtFireCorrelation: correlation(droughtFire),
       slopeLandslideCorrelation: correlation(slopeLandslide),
       wetnessLandslideCorrelation: correlation(wetnessLandslide),
+      subsurfaceLandslideCorrelation: correlation(subsurfaceLandslide),
       imperviousFloodCorrelation: correlation(imperviousFlood),
       meanAbsoluteRecomputedWaterResidualMm: validWaterSamples ? recomputedResidualAbsMm / validWaterSamples : null,
       maximumAbsoluteRecomputedWaterResidualMm: validWaterSamples ? maximumRecomputedResidualAbsMm : null,
@@ -428,10 +445,26 @@ export function buildPhysicalCouplingReport(model, params = {}) {
 
 export function makePhysicalCouplingCSV(input) {
   const report = input?.type === "geolab-physical-coupling-report" ? input : { ...(input || {}) };
+  const audit = report.perturbationAudit || null;
   const rows = [
     ["record_type", "id", "label", "status", "score", "evidence_or_signals"],
     ...(report.gates || []).map((item) => ["gate", item.id, item.label, item.status, round(item.score, 6), item.evidence]),
     ...(report.couplings || []).map((item) => ["coupling", item.id, item.label, item.status, round(item.score, 6), item.signals.join(" | ")]),
+    ...(audit ? [
+      ["perturbation_audit", "summary", "One-at-a-time driver perturbation through the model's own stages", audit.evaluated ? "evaluated" : "not-evaluated", round(report.summary?.causalIntegrityIndex, 6), JSON.stringify({
+        ...audit.summary,
+        causalIntegrityIndex: round(report.summary?.causalIntegrityIndex, 6),
+        limitingCausalLinkId: report.summary?.limitingCausalLinkId ?? null,
+        thresholds: audit.thresholds,
+        scope: audit.scope
+      })],
+      ...(audit.links || []).map((item) => ["perturbation", item.id, item.label, item.status, round(item.score, 6), JSON.stringify({
+        driver: item.driver,
+        perturbation: item.perturbation,
+        stages: item.stages,
+        targets: item.targets
+      })])
+    ] : []),
     ...(report.evidence ? [["evidence", "sampling-and-integrity", "Sampling scope, tolerances and invalid fields", "information", "", JSON.stringify(report.evidence)]] : []),
     ...(report.diagnostics ? [["diagnostics", "residuals-and-correlations", "Residuals in mm/yr; correlations dimensionless", "information", "", JSON.stringify(report.diagnostics)]] : []),
     ...(report.routingNetwork ? [["network", "routing-network-ledger", "Topology and contributing-area residuals in km2", "information", "", JSON.stringify(report.routingNetwork)]] : [])
@@ -446,6 +479,23 @@ function compactWaterPartition(waterBudget) {
     "generatedRunoffAnnualM3", "groundwaterRechargeVolumeM3", "soilStorageChangeVolumeM3", "unresolvedResidualM3", "residualPctOfInput"];
   return { ...Object.fromEntries(fields.map(key => [key, Number.isFinite(waterBudget[key]) ? waterBudget[key] : null])),
     closureClass: waterBudget.closureClass || "unresolved" };
+}
+
+// Read a subsurface column field at a surface cell. The volume grid may be coarser than the working
+// grid above 512², where the nearest column is the one the column reasoning exports use.
+function subsurfaceColumnValue(model, key, surfaceIndex, fallback = 0) {
+  const volume = model?.subsurface;
+  const values = volume?.[key];
+  if (!values?.length) return fallback;
+  if (values.length === model.height.length) return finite(values[surfaceIndex], fallback);
+  const gridN = Number(volume.gridN);
+  if (!Number.isInteger(gridN) || gridN <= 1) return fallback;
+  const n = model.n;
+  const x = surfaceIndex % n;
+  const y = Math.floor(surfaceIndex / n);
+  const gx = clamp(Math.round((x / Math.max(1, n - 1)) * (gridN - 1)), 0, gridN - 1);
+  const gy = clamp(Math.round((y / Math.max(1, n - 1)) * (gridN - 1)), 0, gridN - 1);
+  return finite(values[gy * gridN + gx], fallback);
 }
 
 function subsurfaceRechargeConsistency(model) {

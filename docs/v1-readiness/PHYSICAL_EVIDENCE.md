@@ -96,10 +96,12 @@ References establish methodological context; they do not validate GeoLab's outpu
 
 ## Geographic coupling links
 
-The event ledger follows eleven physical gates with ten cross-system links. Two were added
+The event ledger follows eleven physical gates with eleven cross-system links. Two were added
 for geographic features that drove a hazard the ledger did not yet follow: wetness against
 slope failure (with root cohesion as the resisting term) and imperviousness against flood
-hazard. Each names the fields it links and carries its own measured evidence, so a reader
+hazard. A third claims a chain the landslide screen already computed but the ledger did not
+follow: fracture and liquefaction risk read from the subsurface columns raise slope-failure
+risk. Each names the fields it links and carries its own measured evidence, so a reader
 can see which systems were related and how strongly.
 
 Two further candidates were measured and are **not** claimed. Steepness against slope
@@ -117,18 +119,72 @@ there. A bivariate correlation between two geographic fields also largely report
 climate they share — soil water capacity and drought stress correlate at +0.726 across the
 map while the drought equation itself subtracts capacity, and holding temperature fixed
 does not repair it. These scores are screening evidence, not validation, and a link that
-matters should be checked by perturbation rather than by correlation.
+matters should be checked by perturbation rather than by correlation; the exported report
+now does that for all eleven links, as the next section describes.
 
-Adding the two links moved the coupling integrity index from 0.933 to 0.883 and made
-`water-mass-movement` the limiting link. The headline number went down because the ledger
-now follows more relationships, which is the direction it should move when coverage grows
-and the new evidence is weaker than the average.
+Adding the two hazard links moved the coupling integrity index from 0.933 to 0.883. The
+subsurface-to-landslide link brings the ledger to eleven links and moves the index to 0.858
+at 128², with `water-mass-movement` still the limiting link. The headline number went down
+because the ledger now follows more relationships, which is the direction it should move
+when coverage grows and the new evidence is weaker than the average.
+
+## Driver perturbation audit
+
+The coupling report exported from the drawer carries the perturbation check the
+correlation section asks for. The live ledger keeps the fast correlation screening; the
+export perturbs one driver per link, re-runs the stage that should carry the change on
+the displayed model, and compares the target on the same cells.
+
+| Link | Driver perturbed | Target(s) | Domain |
+| --- | --- | --- | --- |
+| atmosphere-water | precipitation +10% | local runoff, groundwater recharge | land |
+| terrain-atmosphere | relief +15% | wind speed, precipitation | land |
+| soil-water | infiltration capacity +10% | runoff coefficient | land |
+| water-subsurface | groundwater recharge +30% | water table depth, subsurface storage | land |
+| water-geomorphology | annual discharge +20% | stream power, erosion risk | channel cells |
+| ecology-stability | root cohesion +10% | erosion risk, landslide risk | land |
+| human-water | impervious fraction +10% | runoff coefficient | land |
+| water-ecology | precipitation +10% | vegetation cover | land |
+| water-mass-movement | wetness index +10% | landslide risk (wetness rises it, root cohesion lowers it) | land |
+| subsurface-hazards | fracture and liquefaction risk +10% | landslide risk | land |
+| built-flood | impervious fraction +10% | flood hazard | land |
+
+A signed target `propagates` when at least 25% of eligible cells respond, at least 80% of
+the responders move in the claimed direction, and the median relative change is at least
+0.2%. A target without a uniform expected direction (`terrain-atmosphere`) must move at
+least 25% of eligible cells with a mean absolute relative change of at least 1%. A link
+takes the weakest status of its targets: `partial`, `wrong-sign` (under half the
+responders agree with the claim) or `no-response` (no eligible cell moves). The summary
+adds a `causalIntegrityIndex` — 1 for a propagating link, 0.6 partial, 0.15 wrong-sign,
+0.1 no-response — beside the correlation-based `couplingIntegrityIndex`.
+
+The audit found one dead chain, and this change fixes it. `groundwaterRechargeMm` was
+reported by the annual water partition, but `computeSubsurfaceVolume` derived a second,
+local recharge proxy from water balance and conductivity and never read the reported
+recharge: perturbing `groundwaterRechargeMm` by 30% moved no water table at all. The
+subsurface now uses the budget recharge — a share of precipitation, `0.35 + 2.3·R/P`,
+keeping the former 0–1.35 index range — so the same perturbation raises the water table
+in every land column and lifts subsurface storage. The legacy proxy remains only as a
+fallback for a model evaluated without a water budget. In the default scenario the audit
+reports eleven propagating links; in a dry canyon scenario `terrain-atmosphere` and
+`water-mass-movement` come back `partial` because the terrain is flat and most landslide
+screens sit at their lower clamp, which is the honest reading of a weak local response
+rather than a claim that the link is absent.
+
+The audit is a structural test of the model's own equations, not a field experiment. It
+shows that a change in a driver reaches its target with the stated sign and a measurable
+size; it does not estimate real-world sensitivity. After an authoritative Rust commit the
+probes exercise the JavaScript stages downstream of the committed layers, not the kernel's
+own response to a perturbed driver.
 
 ## Regression checks
 
 Run `node outputs/geo-sim/tests/physicalEvidence.test.mjs`,
-`node outputs/geo-sim/tests/physicalCouplingInterop.test.mjs`, and
+`node outputs/geo-sim/tests/physicalCouplingInterop.test.mjs`,
+`node outputs/geo-sim/tests/couplingPropagation.test.mjs`, and
 `node outputs/geo-sim/tests/modelKernel.test.mjs` from the repository root.
+`couplingPropagation.test.mjs` checks that every claimed link transmits its driver at the
+default scenario and that a link whose driver never moves its target is reported dead.
 `node outputs/geo-sim/tests/routingAudit.test.mjs` checks cycles, source conventions,
 inflated area and D-infinity's small secondary branches.
 The browser check `physicalEvidence.browser.mjs` verifies both interface languages,

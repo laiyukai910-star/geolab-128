@@ -34,7 +34,7 @@ assert.ok(model.stats.meanVaporPressureDeficitKPa >= 0);
 const coupling = model.physicalCoupling;
 assert.equal(coupling.type, "geolab-physical-coupling-state");
 assert.equal(coupling.gates.length, 11);
-assert.equal(coupling.couplings.length, 10);
+assert.equal(coupling.couplings.length, 11);
 // Two links were added for geographic features that drove a hazard the ledger did not yet follow: wetness
 // against slope failure and paving against flood hazard. Each carries its own measured evidence, and each
 // names the fields it links, so the ledger can be read without guessing which systems were related.
@@ -57,7 +57,7 @@ for (const [key, expected] of [["wetnessLandslideCorrelation", "positive"], ["im
 // A link the evidence does not support is published as a measurement, not claimed as a coupling.
 assert.ok(!coupling.couplings.some((item) => item.id === "drought-fire"),
   "drought to fire measures negative on land here, so it must not be claimed as a coupling");
-assert.equal(coupling.summary.activeCouplingCount, 10);
+assert.equal(coupling.summary.activeCouplingCount, 11);
 assert.equal(coupling.summary.failedGateCount, 0);
 assert.ok(coupling.summary.processIntegrityIndex > 0.75);
 assert.ok(coupling.summary.couplingIntegrityIndex > 0.65);
@@ -79,12 +79,45 @@ assert.equal(gateById(mfdModel, "accumulation-continuity").status, "pass");
 
 const report = buildPhysicalCouplingReport(model, params);
 assert.equal(report.map.areaKm2, 16384);
-assert.equal(report.summary.activeCouplingCount, 10);
+assert.equal(report.summary.activeCouplingCount, 11);
+
+// The exported report carries a causal audit beside the correlation screening: every claimed link is
+// perturbed at its driver and the stage that should carry the change is re-run. The recharge link used
+// to be dead — the water budget reported recharge while the water table was raised by a separate local
+// proxy — so this asserts that a 30% recharge perturbation now moves the water table the right way.
+const audit = report.perturbationAudit;
+assert.equal(audit.evaluated, true);
+assert.equal(audit.linkCount, 11);
+assert.equal(audit.links.length, 11);
+assert.equal(report.summary.propagatingLinkCount, 11,
+  `every claimed link must propagate its driver: ${audit.links.filter((item) => item.status !== "propagates").map((item) => `${item.id}:${item.status}`).join(", ")}`);
+assert.equal(report.summary.noResponseLinkCount, 0);
+assert.equal(report.summary.wrongSignLinkCount, 0);
+assert.equal(report.summary.causalIntegrityIndex, 1);
+for (const item of report.couplings) {
+  assert.ok(item.perturbation, `${item.id} must carry its perturbation evidence in the exported report`);
+  assert.equal(item.perturbation.status, "propagates", `${item.id} perturbation must propagate`);
+}
+const rechargeLink = audit.links.find((item) => item.id === "water-subsurface");
+assert.ok(rechargeLink, "the audit must evaluate the water-to-subsurface link");
+const waterTableTarget = rechargeLink.targets.find((item) => item.field === "columnWaterTableDepthM");
+assert.ok(waterTableTarget, "the water-to-subsurface link must probe the water table");
+assert.equal(waterTableTarget.status, "propagates");
+assert.ok(waterTableTarget.respondingFraction > 0.9, "recharge must move almost every land column");
+assert.ok(waterTableTarget.medianRelativeChangePct < -5,
+  `a 30% recharge rise must raise the water table materially, measured ${waterTableTarget.medianRelativeChangePct}%`);
+assert.ok(waterTableTarget.signAgreement > 0.99, "the water table must not deepen when recharge rises");
+// The live state stays on the fast screening; the audit is paid for on export.
+assert.equal(model.physicalCoupling.perturbationAudit, undefined, "a model build must not run the perturbation audit");
+
 const csv = makePhysicalCouplingCSV(report);
 assert.ok(csv.startsWith("record_type,id,label,status,score,evidence_or_signals"));
-// One header row, one row per gate and per coupling, then the evidence, diagnostics and network records.
-// Derived rather than counted by hand, so adding a link does not require editing this line.
-assert.equal(csv.trim().split("\n").length, 1 + coupling.gates.length + coupling.couplings.length + 3);
+// One header row, one row per gate and per coupling, the perturbation summary and one row per perturbed
+// link, then the evidence, diagnostics and network records.
+assert.equal(csv.trim().split("\n").length,
+  1 + coupling.gates.length + coupling.couplings.length + 1 + audit.links.length + 3);
+assert.ok(csv.includes("perturbation_audit"));
+assert.ok(csv.includes('perturbation,water-subsurface,Surface water to subsurface recharge,propagates'));
 assert.ok(csv.includes('sampling-and-integrity'));
 
 assert.equal(chooseEngineResolution(128, ENGINE_EXPORT_PROFILES.unity.allowedResolutions), 129);

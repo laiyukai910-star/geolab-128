@@ -13,7 +13,7 @@ import {
   WILDLIFE_SPECIES
 } from "./landscapeEcology.js";
 import {
-  buildPhysicalCouplingReport,
+  buildPhysicalCouplingReport as buildPhysicalCouplingReportBase,
   buildPhysicalCouplingState,
   makePhysicalCouplingCSV,
   PROCESS_METHOD_REFERENCES
@@ -26,7 +26,6 @@ export {
   ECOSYSTEM_GUILDS,
   makeEcologicalIntegrityCSV,
   WILDLIFE_SPECIES,
-  buildPhysicalCouplingReport,
   buildPhysicalCouplingState,
   makePhysicalCouplingCSV,
   PROCESS_METHOD_REFERENCES
@@ -18900,12 +18899,29 @@ function computeSubsurfaceVolume(model, params = {}) {
         0.7,
         depthM * 0.72
       );
-      const recharge = clamp(
-        ((waterBalance + 260) / 980) * 0.34 + clamp(ksat / 32, 0, 1) * 0.23 + wetnessNorm * 0.26 + flowNorm * 0.18 +
-          vegetation * 0.08 - impervious * 0.26,
-        0,
-        1
-      ) * rechargeScale;
+      // The water table is driven by the recharge the annual water budget actually routes: a column that
+      // sends a larger share of its precipitation to groundwater carries a shallower water table. Before
+      // this, the water table used a second, local recharge proxy that never read the budget's recharge,
+      // so `groundwaterRechargeMm` was reported by the water ledger while a different number raised the
+      // water table — perturbing the reported recharge did not move the subsurface at all. The index keeps
+      // the former 0..1.35 range: a 0.35 base plus the recharge share of precipitation, sized so the
+      // median column sits where the old proxy put it. The local proxy remains only as a fallback for a
+      // model evaluated without a water budget (for example a partial test fixture).
+      const precipitationMm = model.precipitation?.[sourceIndex];
+      const budgetRechargeMm = model.hydroBudget?.groundwaterRechargeMm?.[sourceIndex];
+      const rechargeFractionFromBudget =
+        Number.isFinite(budgetRechargeMm) && budgetRechargeMm >= 0 &&
+        Number.isFinite(precipitationMm) && precipitationMm > 0
+          ? budgetRechargeMm / Math.max(60, precipitationMm)
+          : NaN;
+      const recharge = Number.isFinite(rechargeFractionFromBudget)
+        ? clamp(0.35 + rechargeFractionFromBudget * 2.3, 0, 1.35) * rechargeScale
+        : clamp(
+            ((waterBalance + 260) / 980) * 0.34 + clamp(ksat / 32, 0, 1) * 0.23 + wetnessNorm * 0.26 + flowNorm * 0.18 +
+              vegetation * 0.08 - impervious * 0.26,
+            0,
+            1
+          ) * rechargeScale;
       let waterTableDepth = clamp(
         bedrockDepth + depthM * (0.42 - clamp(recharge, 0, 1.35) * 0.28) - wetnessNorm * depthM * 0.13 - flowNorm * depthM * 0.08,
         0.35,
@@ -24050,4 +24066,314 @@ function ratio(numerator, denominator) {
 function pctOf(numerator, denominator) {
   const value = ratio(numerator, denominator);
   return value === null ? null : value * 100;
+}
+
+// -------------------------------------------------------------------------------------------
+// Coupling perturbation audit
+// -------------------------------------------------------------------------------------------
+
+const PERTURBATION_STATUS_SEVERITY = Object.freeze({ propagates: 0, partial: 1, "wrong-sign": 2, "no-response": 3 });
+const PERTURBATION_STATUS_SCORE = Object.freeze({ propagates: 1, partial: 0.6, "wrong-sign": 0.15, "no-response": 0.1 });
+const PERTURBATION_THRESHOLDS = Object.freeze({
+  minRespondingFraction: 0.25,
+  minAbsoluteMedianRelativeChange: 0.002,
+  minMeanAbsoluteRelativeChange: 0.01,
+  minSignAgreement: 0.8
+});
+
+/**
+ * The coupling ledger's live scores are correlations between fields the model has already published.
+ * A correlation cannot tell a real chain from a dead one: a link that propagates nothing and a link
+ * that transmits strongly can both produce a number, and the number also reports whatever both fields
+ * share (climate, the land/sea split). This audit perturbs one driver of each claimed coupling and
+ * re-runs the stage that is supposed to carry the change, so a link whose target does not move, or
+ * moves the wrong way, is reported as such rather than left to the correlation.
+ *
+ * It runs when the coupling report is exported, not on every rebuild: the stages it re-runs cost about
+ * as much as a model build. When an authoritative Rust commit has replaced the surface partition, the
+ * probes exercise the JavaScript stages downstream of the committed layers; the kernel's own response
+ * to a perturbed driver is not re-evaluated here.
+ */
+export function measureCouplingPropagation(model, params = {}) {
+  const len = model?.height?.length || 0;
+  const seaLevel = Number(params.seaLevel ?? 0);
+  const isLand = (index) => model.height[index] > seaLevel;
+  const landDomain = { id: "land", predicate: isLand };
+  const channelDomain = { id: "channel", predicate: (index) => isLand(index) && model.hydraulics?.channelMask?.[index] === 1 };
+  const ready = len > 0 && model?.surface && model?.hydroBudget?.localRunoffDepthMm &&
+    model?.hydraulics?.erosionRisk && model?.hazards?.landslideRisk && model?.subsurface?.columnWaterTableDepthM &&
+    model?.precipitation && model?.wind?.speed && model?.discharge && model?.runoffCoefficient && model?.wetnessIndex &&
+    model?.temperature && model?.hydraulics?.channelMask &&
+    model?.subsurface?.columnFractureRisk && model?.subsurface?.columnLiquefactionRisk;
+  if (!ready) {
+    return {
+      method: "one-at-a-time-driver-perturbation-through-model-stages",
+      methodZh: "逐链驱动扰动：扰动驱动量并重跑对应推演阶段",
+      evaluated: false,
+      reason: "The model is missing a derived stage that the perturbation probes need; run a full model build first",
+      relativeChangeUnit: "percent-of-baseline",
+      thresholds: PERTURBATION_THRESHOLDS,
+      linkCount: 0,
+      links: [],
+      summary: { linkCount: 0, propagatingLinkCount: 0, partialLinkCount: 0, noResponseLinkCount: 0, wrongSignLinkCount: 0 }
+    };
+  }
+
+  const links = [];
+  const record = (id, label, driver, perturbation, stages, targets) => {
+    const evaluated = targets.map((target) => perturbationTargetStats(target));
+    const worst = evaluated.reduce(
+      (current, item) => (PERTURBATION_STATUS_SEVERITY[item.status] > PERTURBATION_STATUS_SEVERITY[current.status] ? item : current),
+      evaluated[0]
+    );
+    links.push({ id, label, driver, perturbation, stages, status: worst.status, score: PERTURBATION_STATUS_SCORE[worst.status], targets: evaluated });
+  };
+
+  // Shared perturbed states, so the links that read the same response do not re-run the stage twice.
+  const rootSurface = {
+    ...model.surface,
+    rootCohesion: Float32Array.from(model.surface.rootCohesion, (value) => Math.min(1, value * 1.1 + 0.005))
+  };
+  const rootProbe = { ...model, surface: rootSurface };
+  const rootHydraulics = computeHydraulicDiagnostics(rootProbe, params);
+  const rootHazards = computeTimeHazards(rootProbe, params);
+  const pavedSurface = {
+    ...model.surface,
+    imperviousFraction: Float32Array.from(model.surface.imperviousFraction, (value) => Math.min(0.98, value * 1.1 + 0.005))
+  };
+  const pavedProbe = { ...model, surface: pavedSurface };
+  computeAccumulation(pavedProbe, params);
+  const pavedHazards = computeTimeHazards(pavedProbe, params);
+
+  // Atmosphere to water balance: a wetter atmosphere must produce more runoff and recharge.
+  {
+    const probe = { ...model, precipitation: Float32Array.from(model.precipitation, (value) => value * 1.1) };
+    computeAccumulation(probe, params);
+    record("atmosphere-water", "Atmosphere to water balance", "precipitation", "+10%", ["water partition"], [
+      { target: "local runoff depth", field: "localRunoffDepthMm", expected: "increase", domain: landDomain, baseline: model.hydroBudget.localRunoffDepthMm, perturbed: probe.hydroBudget?.localRunoffDepthMm },
+      { target: "groundwater recharge", field: "groundwaterRechargeMm", expected: "increase", domain: landDomain, baseline: model.hydroBudget.groundwaterRechargeMm, perturbed: probe.hydroBudget?.groundwaterRechargeMm }
+    ]);
+  }
+
+  // Terrain to wind and precipitation: more relief must move the wind field and the orographic rain.
+  {
+    const meanHeight = model.height.reduce((sum, value) => sum + value, 0) / len;
+    const relief = Float32Array.from(model.height, (value) => meanHeight + (value - meanHeight) * 1.15);
+    const probe = { ...model, height: relief };
+    probe.slope = computeSlope(relief, model.n, model.cellSizeKm);
+    probe.aspect = computeAspect(relief, model.n, model.cellSizeKm);
+    probe.wind = computeWindField(probe, params);
+    const climate = computeClimate(probe, params);
+    record("terrain-atmosphere", "Terrain to wind and precipitation", "relief", "+15%", ["wind field", "orographic climate"], [
+      { target: "wind speed", field: "wind.speed", expected: "respond", domain: landDomain, baseline: model.wind.speed, perturbed: probe.wind.speed },
+      { target: "precipitation", field: "precipitation", expected: "respond", domain: landDomain, baseline: model.precipitation, perturbed: climate.precipitation }
+    ]);
+  }
+
+  // Soil and cover to runoff partition: more infiltration capacity must lower the runoff coefficient.
+  {
+    const surface = {
+      ...model.surface,
+      infiltrationCapacity: Float32Array.from(model.surface.infiltrationCapacity, (value) => Math.min(0.98, value * 1.1))
+    };
+    const probe = { ...model, surface };
+    computeAccumulation(probe, params);
+    record("soil-water", "Soil and cover to runoff partition", "infiltration capacity", "+10%", ["water partition"], [
+      { target: "runoff coefficient", field: "runoffCoefficient", expected: "decrease", domain: landDomain, baseline: model.runoffCoefficient, perturbed: probe.runoffCoefficient }
+    ]);
+  }
+
+  // Surface water to subsurface recharge: the recharge the water budget routes must raise the water table.
+  {
+    const recharge = Float32Array.from(model.hydroBudget.groundwaterRechargeMm, (value) => value * 1.3);
+    const probe = { ...model, hydroBudget: { ...model.hydroBudget, groundwaterRechargeMm: recharge } };
+    const subsurface = computeSubsurfaceVolume(probe, params);
+    record("water-subsurface", "Surface water to subsurface recharge", "groundwater recharge", "+30%", ["subsurface water table"], [
+      { target: "water table depth", field: "columnWaterTableDepthM", expected: "decrease", domain: landDomain, baseline: model.subsurface.columnWaterTableDepthM, perturbed: subsurface.columnWaterTableDepthM },
+      { target: "subsurface storage", field: "columnStorageMm", expected: "increase", domain: landDomain, baseline: model.subsurface.columnStorageMm, perturbed: subsurface.columnStorageMm }
+    ]);
+  }
+
+  // Hydraulics to erosion: more discharge must raise channel stream power and erosion risk.
+  {
+    const probe = { ...model, discharge: Float32Array.from(model.discharge, (value) => value * 1.2) };
+    const hydraulics = computeHydraulicDiagnostics(probe, params);
+    record("water-geomorphology", "Hydraulics to erosion and deposition", "annual discharge", "+20%", ["channel hydraulics"], [
+      { target: "unit stream power", field: "streamPowerWm2", expected: "increase", domain: channelDomain, baseline: model.hydraulics.streamPowerWm2, perturbed: hydraulics.streamPowerWm2 },
+      { target: "erosion risk", field: "erosionRisk", expected: "increase", domain: channelDomain, baseline: model.hydraulics.erosionRisk, perturbed: hydraulics.erosionRisk }
+    ]);
+  }
+
+  // Vegetation to slope and erosion resistance: more root cohesion must lower erosion and landslide risk.
+  record("ecology-stability", "Vegetation to slope and erosion resistance", "root cohesion", "+10%", ["hydraulics", "hazards"], [
+    { target: "erosion risk", field: "erosionRisk", expected: "decrease", domain: landDomain, baseline: model.hydraulics.erosionRisk, perturbed: rootHydraulics.erosionRisk },
+    { target: "landslide risk", field: "landslideRisk", expected: "decrease", domain: landDomain, baseline: model.hazards.landslideRisk, perturbed: rootHazards.landslideRisk }
+  ]);
+
+  // Built surface to runoff: more impervious cover must raise the runoff coefficient.
+  record("human-water", "Built surface to runoff and retention", "impervious fraction", "+10%", ["water partition"], [
+    { target: "runoff coefficient", field: "runoffCoefficient", expected: "increase", domain: landDomain, baseline: model.runoffCoefficient, perturbed: pavedProbe.runoffCoefficient }
+  ]);
+
+  // Water availability to habitat condition: a wetter climate must support more vegetation cover.
+  {
+    const climate = {
+      temperature: Float32Array.from(model.temperature),
+      precipitation: Float32Array.from(model.precipitation, (value) => value * 1.1)
+    };
+    const surface = computeSurfaceLayers(model, params, climate);
+    record("water-ecology", "Water availability to habitat condition", "precipitation", "+10%", ["surface ecology"], [
+      { target: "vegetation cover", field: "vegetation", expected: "increase", domain: landDomain, baseline: model.surface.vegetation, perturbed: surface.vegetation }
+    ]);
+  }
+
+  // Wetness and root cohesion to slope failure: wetter ground raises landslide risk, roots lower it.
+  {
+    const probe = { ...model, wetnessIndex: Float32Array.from(model.wetnessIndex, (value) => value * 1.1 + 0.02) };
+    const hazards = computeTimeHazards(probe, params);
+    record("water-mass-movement", "Wetness and root cohesion to slope failure", "wetness index", "+10%", ["hazards"], [
+      { target: "landslide risk", field: "landslideRisk", expected: "increase", domain: landDomain, baseline: model.hazards.landslideRisk, perturbed: hazards.landslideRisk },
+      { target: "landslide risk under root cohesion", field: "landslideRisk", expected: "decrease", domain: landDomain, baseline: model.hazards.landslideRisk, perturbed: rootHazards.landslideRisk }
+    ]);
+  }
+
+  // Subsurface weakness to slope failure: more fracture and liquefaction risk must raise the landslide screen.
+  {
+    const scale = (values) => Float32Array.from(values, (value) => Math.min(1, value * 1.1 + 0.005));
+    const probe = {
+      ...model,
+      subsurface: {
+        ...model.subsurface,
+        columnFractureRisk: scale(model.subsurface.columnFractureRisk),
+        columnLiquefactionRisk: scale(model.subsurface.columnLiquefactionRisk)
+      }
+    };
+    const hazards = computeTimeHazards(probe, params);
+    record("subsurface-hazards", "Subsurface weakness to slope failure", "fracture and liquefaction risk", "+10%", ["hazards"], [
+      { target: "landslide risk", field: "landslideRisk", expected: "increase", domain: landDomain, baseline: model.hazards.landslideRisk, perturbed: hazards.landslideRisk }
+    ]);
+  }
+
+  // Built surface to flood hazard: more impervious cover must raise the flood screen.
+  record("built-flood", "Built surface to flood hazard", "impervious fraction", "+10%", ["hazards"], [
+    { target: "flood hazard", field: "floodHazard", expected: "increase", domain: landDomain, baseline: model.hazards.floodHazard, perturbed: pavedHazards.floodHazard }
+  ]);
+
+  return {
+    method: "one-at-a-time-driver-perturbation-through-model-stages",
+    methodZh: "逐链驱动扰动：扰动驱动量并重跑对应推演阶段",
+    evaluated: true,
+    relativeChangeUnit: "percent-of-baseline",
+    scope: "Each probe perturbs one driver of the displayed model, re-runs the stage that should carry the change, and compares the target on the same cells. After an authoritative Rust commit the probes exercise the JavaScript stages downstream of the committed layers; the kernel's own response is not re-evaluated here.",
+    thresholds: PERTURBATION_THRESHOLDS,
+    linkCount: links.length,
+    links,
+    summary: {
+      linkCount: links.length,
+      propagatingLinkCount: links.filter((item) => item.status === "propagates").length,
+      partialLinkCount: links.filter((item) => item.status === "partial").length,
+      noResponseLinkCount: links.filter((item) => item.status === "no-response").length,
+      wrongSignLinkCount: links.filter((item) => item.status === "wrong-sign").length
+    }
+  };
+}
+
+function perturbationTargetStats(target) {
+  const predicate = target.domain?.predicate || (() => true);
+  const baseline = target.baseline;
+  const perturbed = target.perturbed;
+  let eligible = 0;
+  let responders = 0;
+  let positive = 0;
+  let negative = 0;
+  let signMatched = 0;
+  let baselineSum = 0;
+  let perturbedSum = 0;
+  let absoluteRelativeSum = 0;
+  const relatives = [];
+  for (let index = 0; index < (baseline?.length || 0); index += 1) {
+    if (!predicate(index)) continue;
+    const before = baseline[index];
+    const after = perturbed?.[index];
+    if (!Number.isFinite(before) || !Number.isFinite(after) || Math.abs(before) <= 1e-9) continue;
+    eligible += 1;
+    baselineSum += before;
+    perturbedSum += after;
+    const delta = after - before;
+    if (Math.abs(delta) <= 1e-9) continue;
+    responders += 1;
+    if (delta > 0) positive += 1; else negative += 1;
+    if ((target.expected === "increase" && delta > 0) || (target.expected === "decrease" && delta < 0)) signMatched += 1;
+    const relative = delta / Math.abs(before);
+    relatives.push(relative);
+    absoluteRelativeSum += Math.abs(relative);
+  }
+  relatives.sort((a, b) => a - b);
+  const medianRelative = relatives.length ? relatives[Math.floor(relatives.length / 2)] : 0;
+  const meanAbsoluteRelative = responders ? absoluteRelativeSum / responders : 0;
+  const respondingFraction = eligible ? responders / eligible : 0;
+  const signAgreement = target.expected === "respond" ? null : responders ? signMatched / responders : 0;
+  let status;
+  if (!eligible || !responders) status = "no-response";
+  else if (target.expected !== "respond" && signAgreement < 0.5) status = "wrong-sign";
+  else if (target.expected === "respond") {
+    status = respondingFraction >= PERTURBATION_THRESHOLDS.minRespondingFraction &&
+      meanAbsoluteRelative >= PERTURBATION_THRESHOLDS.minMeanAbsoluteRelativeChange ? "propagates" : "partial";
+  } else {
+    status = respondingFraction >= PERTURBATION_THRESHOLDS.minRespondingFraction &&
+      Math.abs(medianRelative) >= PERTURBATION_THRESHOLDS.minAbsoluteMedianRelativeChange &&
+      signAgreement >= PERTURBATION_THRESHOLDS.minSignAgreement ? "propagates" : "partial";
+  }
+  return {
+    target: target.target,
+    field: target.field,
+    expectedSign: target.expected,
+    domain: target.domain?.id || "all-grid",
+    eligibleCellCount: eligible,
+    respondingCellCount: responders,
+    respondingFraction: round(respondingFraction, 5),
+    positiveResponseCount: positive,
+    negativeResponseCount: negative,
+    medianRelativeChangePct: round(medianRelative * 100, 3),
+    meanAbsoluteRelativeChangePct: round(meanAbsoluteRelative * 100, 3),
+    signAgreement: signAgreement === null ? null : round(signAgreement, 5),
+    meanBaseline: eligible ? round(baselineSum / eligible, 4) : null,
+    meanPerturbed: eligible ? round(perturbedSum / eligible, 4) : null,
+    status
+  };
+}
+
+/**
+ * The exported coupling report carries the live screening ledger plus the perturbation audit: every
+ * claimed link is annotated with the response its driver produced, and the audit gets its own index so
+ * a reader can see whether the chain transmits, not only whether the two fields correlate. The live
+ * model state is unchanged (it stays on the fast correlation screening).
+ */
+export function buildPhysicalCouplingReport(model, params = {}) {
+  const report = buildPhysicalCouplingReportBase(model, params);
+  const audit = measureCouplingPropagation(model, params);
+  const probes = new Map(audit.links.map((item) => [item.id, item]));
+  const couplings = (report.couplings || []).map((item) => ({
+    ...item,
+    perturbation: probes.get(item.id) || null
+  }));
+  const causalScores = audit.links.map((item) => item.score);
+  const causalIntegrityIndex = causalScores.length
+    ? Math.exp(causalScores.reduce((sum, score) => sum + Math.log(Math.max(0.0001, Math.min(1, score))), 0) / causalScores.length)
+    : 0;
+  return {
+    ...report,
+    couplings,
+    perturbationAudit: audit,
+    summary: {
+      ...report.summary,
+      perturbedLinkCount: audit.links.length,
+      propagatingLinkCount: audit.summary.propagatingLinkCount,
+      partialLinkCount: audit.summary.partialLinkCount,
+      noResponseLinkCount: audit.summary.noResponseLinkCount,
+      wrongSignLinkCount: audit.summary.wrongSignLinkCount,
+      causalIntegrityIndex,
+      limitingCausalLinkId: audit.links.slice().sort((a, b) => a.score - b.score)[0]?.id || null
+    }
+  };
 }

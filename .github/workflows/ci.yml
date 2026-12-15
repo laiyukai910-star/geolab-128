@@ -101,6 +101,7 @@ jobs:
           node outputs/geo-sim/tests/scenarioSynthesis.test.mjs
           node outputs/geo-sim/tests/landscapeEcology.test.mjs
           node outputs/geo-sim/tests/physicalCouplingInterop.test.mjs
+          node outputs/geo-sim/tests/couplingPropagation.test.mjs
           node outputs/geo-sim/tests/physicalEvidence.test.mjs
           node outputs/geo-sim/tests/routingAudit.test.mjs
           node outputs/geo-sim/tests/backendClient.test.mjs

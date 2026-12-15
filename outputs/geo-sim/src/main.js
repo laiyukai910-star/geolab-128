@@ -3366,7 +3366,9 @@ function updatePhysicalCouplingReadout() {
   boundary.textContent = locale === "zh"
     ? "门控衡量内部约束与联动方向，不代表完成现场校准或专业认证。"
     : "Gates assess internal constraints and coupling direction; they do not imply field calibration or professional certification.";
-  physicalCouplingReadout.append(heading, gateLine, water, evidence, boundary);
+  const perturbation = document.createElement("div");
+  perturbation.textContent = translate("驱动扰动审计：随联动报告导出，逐链扰动驱动并重跑对应推演阶段。");
+  physicalCouplingReadout.append(heading, gateLine, water, evidence, perturbation, boundary);
   const network = state.routingNetwork;
   if (network) {
     const line = document.createElement("div");
@@ -3421,6 +3423,7 @@ function localizedCouplingLabel(id, locale) {
     "human-water": { zh: "设施—水量", en: "human-water" },
     "water-ecology": { zh: "水量—生态", en: "water-ecology" },
     "water-mass-movement": { zh: "水分—坡体失稳", en: "water-mass-movement" },
+    "subsurface-hazards": { zh: "地下—坡体失稳", en: "subsurface-hazards" },
     "built-flood": { zh: "硬化地表—洪水", en: "built-flood" }
   };
   return labels[id]?.[locale] || id || (locale === "zh" ? "未识别" : "unresolved");
@@ -3428,16 +3431,28 @@ function localizedCouplingLabel(id, locale) {
 
 function exportPhysicalCoupling() {
   if (!model?.physicalCoupling) return;
-  const report = buildPhysicalCouplingReport(model, params);
-  download("geolab-128-physical-coupling.json", "application/json", JSON.stringify(report, null, 2));
-  setStatus("物理联动报告已导出");
+  const snapshot = model;
+  const scenario = params;
+  setStatus(translate("正在运行驱动扰动审计…"));
+  // The perturbation audit re-runs the derivation stages for each claimed link; yielding a frame first
+  // lets the status paint instead of freezing on the previous readout.
+  setTimeout(() => {
+    const report = buildPhysicalCouplingReport(snapshot, scenario);
+    download("geolab-128-physical-coupling.json", "application/json", JSON.stringify(report, null, 2));
+    setStatus(translate("物理联动报告已导出（含驱动扰动审计）"));
+  }, 30);
 }
 
 function exportPhysicalCouplingCSV() {
   if (!model?.physicalCoupling) return;
-  const report = buildPhysicalCouplingReport(model, params);
-  download("geolab-128-physical-coupling.csv", "text/csv;charset=utf-8", makePhysicalCouplingCSV(report));
-  setStatus("物理联动 CSV 已导出");
+  const snapshot = model;
+  const scenario = params;
+  setStatus(translate("正在运行驱动扰动审计…"));
+  setTimeout(() => {
+    const report = buildPhysicalCouplingReport(snapshot, scenario);
+    download("geolab-128-physical-coupling.csv", "text/csv;charset=utf-8", makePhysicalCouplingCSV(report));
+    setStatus(translate("物理联动 CSV 已导出（含驱动扰动审计）"));
+  }, 30);
 }
 
 async function refreshRustBackendConnection() {
