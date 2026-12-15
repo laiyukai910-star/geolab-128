@@ -169,7 +169,7 @@ npm ci
 npm start
 ```
 
-The desktop launcher opens the existing window on repeated starts. It uses the native Rust
+The desktop build requires Node.js 22 or newer; CI uses Node 24. The launcher opens the existing window on repeated starts. It uses the native Rust
 service when built, or the bundled WebAssembly kernel. Run `npm run runtime:build` to rebuild
 the local runtime after changing the bridge or kernels.
 
