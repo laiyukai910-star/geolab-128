@@ -78,6 +78,13 @@ function cameraHome(sizeKm, aspect = 1.5) {
   };
 }
 
+function matchesCapture(model,capture) {
+  const source=model?.externalLayers?.dem?.capture;
+  return source && capture && model.sizeKm===capture.sizeKm &&
+    model.spatialContext?.centerLat===capture.lat && model.spatialContext?.centerLon===capture.lon &&
+    source.lat===capture.lat && source.lon===capture.lon && source.sizeKm===capture.sizeKm;
+}
+
 function modelSizeKm(model) {
   return Number(model?.sizeKm) || MAP_SIZE_KM;
 }
@@ -466,6 +473,11 @@ export class TerrainRenderer {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
+    this.controls.addEventListener("start",()=>{this.interacting=true;});
+    this.controls.addEventListener("end",()=>{
+      this.interacting=false;
+      this.restoreQualityAt=performance.now()+220;
+    });
     this.controls.dampingFactor = 0.06;
     this.controls.minDistance = 0.0005;
     this.controls.maxDistance = Math.max(68, MAP_SIZE_KM * 3.4);
@@ -566,6 +578,7 @@ export class TerrainRenderer {
   }
 
   setModel(model, params, viewMode) {
+    if(this.photo && !matchesCapture(model,this.photo.capture)) this.installImagery(null);
     this.leaveOrganismInspector();
     this.cancelDeferredDetailBuild();
     const loadStart = performance.now();
@@ -591,6 +604,8 @@ export class TerrainRenderer {
         : this.activeDetailBudgetPlan.quality === "ultra" ? 1.2 : 1;
     const activePixelRatio = Math.min((window.devicePixelRatio || 1) * supersamplingFactor, pixelRatioCap);
     this.renderer.setPixelRatio(activePixelRatio);
+    this.fullPixelRatio=activePixelRatio;
+    this.previewRatio=false;
     this.gpuStats = {
       ...gpuCapabilitySnapshot(this.renderer),
       activePixelRatio,
@@ -606,6 +621,7 @@ export class TerrainRenderer {
     timedBuild("wind-arrows", () => this.buildWindArrows());
     if (["section", "underwater", "cave"].includes(params.worldView)) this.focusVolumeView();
     this.applySceneVisibility();
+    if(this.photo)this.syncImagery();
     this.renderLoadStats = {
       mode: "staged-detail-layers",
       token,
@@ -834,6 +850,39 @@ export class TerrainRenderer {
     return this.wildlife3DStats || null;
   }
 
+  installImagery(photo,capture) {
+    this.photo?.texture.dispose();
+    this.photo=null;
+    if(photo && matchesCapture(this.model,capture)){
+      const texture=new THREE.CanvasTexture(photo.canvas);
+      texture.colorSpace=THREE.SRGBColorSpace;
+      texture.anisotropy=Math.min(8,this.renderer.capabilities.getMaxAnisotropy());
+      this.photo={texture,capture,credit:photo.credit};
+    }
+    this.showImagery(Boolean(this.photo));
+  }
+
+  showImagery(enabled){
+    this.photoEnabled=Boolean(enabled && this.photo);
+    this.syncImagery();
+  }
+
+  syncImagery(){
+    const visible=this.photoEnabled && this.viewMode==="landscape" && this.params?.worldView!=="underwater";
+    for(const tile of this.terrainTiles){
+      const uniforms=tile.mesh.material.userData.terrainSurface.uniforms;
+      uniforms.geoImage.value=this.photo?.texture??null;
+      uniforms.geoImageSpan.value=visible?this.model.sizeKm*1000:0;
+    }
+    const toggle=document.getElementById("photoToggle"),credit=document.getElementById("imageryCredit");
+    if(!toggle || !credit)return;
+    toggle.hidden=!this.photo;
+    toggle.disabled=this.viewMode!=="landscape" || this.params?.worldView==="underwater";
+    toggle.setAttribute("aria-pressed",String(Boolean(visible)));
+    credit.hidden=!visible;
+    if(visible)credit.innerHTML=this.photo.credit;
+  }
+
   updateDetailQualityOptions(params = this.params, viewMode = this.viewMode) {
     this.params = params || this.params;
     if (!this.model) return null;
@@ -845,6 +894,17 @@ export class TerrainRenderer {
     if (!this.model || !this.sceneVolume) return null;
     const previous = this.sceneVolume.config;
     this.params = params;
+    // Surface and immersion share a full (uncut) volume and water geometry.
+    if(previous && previous.mode!=="section" && ["underwater","solid"].includes(params.worldView)
+       && previous.depthScale===Number(params.subsurfaceDisplayScale) &&
+       previous.verticalScale===Number(params.verticalScale) && previous.seaLevel===Number(params.seaLevel)){
+      const changed=previous.mode!==params.worldView;
+      previous.mode=params.worldView;
+      this.sceneVolume.stats.mode=params.worldView;
+      this.applySceneVisibility();
+      if(changed)this.focusVolumeView();
+      return this.sceneVolume.stats;
+    }
     this.sceneVolume.rebuild(this.model, params, this.terrainTiles, this.viewMode);
     if (this.shouldShowSubsurface3D()) this.buildSubsurface3D();
     this.applySceneVisibility();
@@ -1281,6 +1341,7 @@ export class TerrainRenderer {
 
   dispose() {
     if (this.disposed) return;
+    this.photo?.texture.dispose();
     this.disposed = true;
     this.organismInspector?.dispose();
     this.cancelDeferredDetailBuild();
@@ -1313,11 +1374,18 @@ export class TerrainRenderer {
 
   animate() {
     this.frame = requestAnimationFrame(this.animate);
-    if (!this.isDocumentVisible || this.renderContextState.status !== "ready") return;
+    if (!this.isDocumentVisible || this.mapOpen || this.renderContextState.status !== "ready") return;
+    const now = performance.now();
+    const moving=this.interacting || now<this.restoreQualityAt;
+    if(this.fullPixelRatio && Boolean(moving)!==this.previewRatio){
+      this.previewRatio=Boolean(moving);
+      const ratio=moving?Math.min(1,this.fullPixelRatio*.75):this.fullPixelRatio;
+      this.renderer.setPixelRatio(ratio);
+      if(this.gpuStats)this.gpuStats.activePixelRatio=ratio;
+    }
     if(this.organismInspector?.active){this.organismInspector.render(performance.now()*0.001);return;}
     this.controls.update();
-    this.updateLocalVegetation();
-    const now = performance.now();
+    if(!moving)this.updateLocalVegetation();
     const t = now * 0.001;
     if (this.rivers?.material.userData.riverUniforms) this.rivers.material.userData.riverUniforms.riverTime.value = t;
     this.sceneVolume?.update(this.camera, t, this.controls.target);
@@ -4525,6 +4593,20 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
   const natural = viewMode === "landscape";
   const linearColor = new THREE.Color();
   updateTerrainSurfaceMaterial(tile.mesh.material, params, viewMode, undefined, model.terminalBasin?.elevationM);
+  // Colour-only layer changes leave the heavier natural morphology buffers unchanged.
+  // Keep a bounded colour snapshot only when actually leaving the natural layer.
+  if(updateHeights)tile.naturalColors=null;
+  else if(updateColors && !natural && tile.lastLayer==="landscape" && n<=1024){
+    tile.naturalColors=colors.array.slice();
+  }
+  if(!updateHeights && updateColors && natural && tile.naturalColors){
+    colors.array.set(tile.naturalColors);
+    colors.needsUpdate=true;
+    tile.naturalColors=null;
+    tile.lastLayer=viewMode;
+    return;
+  }
+  if(updateColors)tile.lastLayer=viewMode;
   let vertex = 0;
   for (let ly = 0; ly <= tile.segY; ly += 1) {
     const gy = tile.y0 + ly;

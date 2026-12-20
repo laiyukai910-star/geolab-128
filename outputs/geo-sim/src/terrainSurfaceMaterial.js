@@ -10,6 +10,8 @@ varying vec4 vGeoStructure;
 uniform float geoSurfaceEnabled;
 uniform float geoSeaLevel;
 uniform float geoKd;
+uniform sampler2D geoImage;
+uniform float geoImageSpan;
 uniform float geoSeaTime;
 varying float geoMarine;
 uniform float geoPlayaFloorM;
@@ -101,7 +103,11 @@ float geoHeight = 0.0;
 float geoRoughness = 0.0;
 vec3 p = vGeoPositionM;
 float footprint = max(length(dFdx(p)), length(dFdy(p)));
-if (geoSurfaceEnabled > 0.5 && (geoMarine <= 0.0 || vGeoPositionM.y > geoSeaLevel)) {
+if (geoSurfaceEnabled > 0.5 && geoImageSpan > 0.0) {
+  vec2 uv = vec2(p.x,-p.z)/geoImageSpan + 0.5;
+  diffuseColor.rgb=texture2D(geoImage,uv).rgb;
+  geoRoughness=.91;
+} else if (geoSurfaceEnabled > 0.5 && (geoMarine <= 0.0 || vGeoPositionM.y > geoSeaLevel)) {
   // Joint and bed spacings come from the lithology and bed thickness under this cell, so a
   // sparsely jointed granite and a closely fractured mudstone no longer share one cell size. The
   // fourth byte says which scale the first byte holds: a joint spacing in a rock mass, or an
@@ -387,6 +393,8 @@ export function createTerrainSurfaceMaterial() {
     geoSurfaceEnabled: { value: 0 },
     geoSeaLevel: { value: 0 },
     geoKd: { value: .1 },
+    geoImage: { value: null },
+    geoImageSpan: { value: 0 },
     geoSeaTime: { value: 0 },
     geoPlayaFloorM: { value: -2000 },
     geoVerticalScale: { value: 1 },

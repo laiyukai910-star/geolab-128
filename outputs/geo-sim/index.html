@@ -6,6 +6,7 @@
     <title>GeoLab 128 | Geographic Simulation</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="./src/styles.css" />
+    <link rel="stylesheet" href="./src/workspace.css" />
     <script type="importmap">
       {
         "imports": {
@@ -17,8 +18,33 @@
   </head>
   <body>
     <main class="app-shell" id="appShell" data-active-drawer="terrain">
+      <header id="workbar" data-i18n-skip>
+        <div class="wordmark"><i data-symbol="MountainSnow"></i>GeoLab <b>128</b></div>
+        <button id="findAction"><i data-symbol="Search"></i><span data-label="查找工具或参数|Find a tool or setting"></span><kbd>Ctrl K</kbd></button>
+        <button id="goFacilities" class="direct" data-hint="添加设施|Place facilities"><i data-symbol="MapPin"></i><span data-label="设施|Facilities"></span></button>
+        <button id="goWildlife" class="direct" data-hint="释放生物|Release wildlife"><i data-symbol="TreePine"></i><span data-label="生物投放|Wildlife"></span></button>
+        <button id="openImagery" class="primary"><i data-symbol="Satellite"></i><span data-label="卫星取图|Satellite map"></span></button>
+        <button id="runNow"><i data-symbol="Play"></i><span data-label="演算|Run"></span></button>
+        <div id="languageSlot"></div>
+      </header>
       <section class="viewport" aria-label="三维地形视图">
         <div id="scene" class="scene"></div>
+        <div class="scene-tools">
+          <div id="perspectives" data-i18n-skip>
+            <button data-mode="solid" aria-pressed="true"><i data-symbol="Box"></i><span data-label="地表|Surface"></span></button>
+            <button data-mode="section"><i data-symbol="Layers"></i><span data-label="剖面|Section"></span></button>
+            <button data-mode="underwater"><i data-symbol="Waves"></i><span data-label="水下|Underwater"></span></button>
+            <button data-mode="cave"><i data-symbol="Shell"></i><span data-label="洞穴|Cave"></span></button>
+          </div>
+          <div id="layerSlot"><i data-symbol="Layers3"></i></div>
+          <button id="photoToggle" hidden data-i18n-skip aria-pressed="false"><i data-symbol="Satellite"></i><span data-label="实景|Imagery"></span></button>
+        </div>
+        <div class="camera-tools" data-i18n-skip>
+          <button id="zoomIn" data-hint="放大|Zoom in"><i data-symbol="Plus"></i></button>
+          <button id="zoomOut" data-hint="缩小|Zoom out"><i data-symbol="Minus"></i></button>
+          <button id="homeCamera" data-hint="重置视角|Reset camera"><i data-symbol="LocateFixed"></i></button>
+        </div>
+        <div id="imageryCredit" data-i18n-skip hidden></div>
         <div class="topbar">
           <div>
             <h1>GeoLab 128</h1>
@@ -1351,6 +1377,37 @@
       </aside>
     </main>
 
+    <dialog id="commandPalette" data-i18n-skip>
+      <div class="query-row"><i data-symbol="Search"></i><input id="commandQuery" type="search" autocomplete="off" /><button data-dismiss data-hint="关闭|Close"><i data-symbol="X"></i></button></div>
+      <div id="matches"></div>
+    </dialog>
+    <dialog id="mapPicker" data-i18n-skip>
+      <header><i data-symbol="Satellite"></i><strong data-label="卫星取图|Satellite map"></strong>
+        <select id="photoSource" aria-label="Imagery">
+          <option value="global">Sentinel-2 · EOX</option>
+          <option value="us">USGS · NAIP (USA)</option>
+        </select>
+        <button data-dismiss data-hint="关闭|Close"><i data-symbol="X"></i></button>
+      </header>
+      <div class="map-body">
+        <div id="satelliteCanvas"></div>
+        <div class="map-options">
+          <form id="placeSearch"><label data-label="地名、坐标或 Google Maps 链接|Place, lat/lon or Google Maps URL" for="locationQuery"></label>
+            <div class="query-row"><input id="locationQuery" type="search" placeholder="Yosemite" required autocomplete="off"/><button data-hint="搜索|Search"><i data-symbol="Search"></i></button></div>
+          </form>
+          <div id="locations"></div>
+          <label><span data-label="纬度|Latitude"></span><input id="pickLat" type="number" step="any" min="-78" max="78" /></label>
+          <label><span data-label="经度|Longitude"></span><input id="pickLon" type="number" step="any" min="-180" max="180" /></label>
+          <label><span data-label="沙盘边长 (km)|Extent (km)"></span><input id="pickSize" type="number" min="4" max="512" step="any" /></label>
+          <div class="sizes"></div>
+          <button id="fitSelection"><i data-symbol="Focus"></i><span data-label="定位选区|Fit selection"></span></button>
+          <a id="googleLink" target="_blank" rel="noopener noreferrer">Google Maps <i data-symbol="ArrowUpRight"></i></a>
+          <div id="mapNote" role="status"></div>
+          <label class="check-line"><input type="checkbox" id="withImagery" checked/><span data-label="贴合卫星影像|Drape imagery"></span></label>
+          <button id="useRegion" class="primary" data-label="导入沙盘|Import region"></button>
+        </div>
+      </div>
+    </dialog>
     <script type="module" src="./src/main.js"></script>
   </body>
 </html>

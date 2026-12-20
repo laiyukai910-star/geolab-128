@@ -1,5 +1,6 @@
 import { updateAnalysisLegend } from "./analysisLegend.js";
 import { bindTerrainCapture, capturePlan } from "./terrainCapture.js";
+import { setupWorkspace } from "./workspace.js";
 import { probeColumn, measureTerrain } from "./continuousGrid.js";
 import { attenuation } from "./waterColumn.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
@@ -553,15 +554,20 @@ function setupControlDrawers() {
     tabs.forEach((tab) => tab.setAttribute("aria-selected", String(tab.dataset.drawerTarget === activeDrawer)));
     if (drawerTitle) drawerTitle.textContent = CONTROL_DRAWER_TITLES[activeDrawer];
   };
+  const scrollPositions = new Map();
   const openDrawer = (nextDrawer = activeDrawer) => {
+    if(shell.classList.contains("drawer-open")) scrollPositions.set(activeDrawer, drawer.scrollTop);
     selectDrawer(nextDrawer);
     drawer.inert = false;
     shell.classList.add("drawer-open");
     drawer.setAttribute("aria-hidden", "false");
+    if(nextDrawer==="analysis" && analysisStale) drawAnalysis();
+    drawer.scrollTop=scrollPositions.get(nextDrawer)||0;
     if (scrim) scrim.hidden = false;
     publishState();
   };
   const closeDrawer = () => {
+    if(shell.classList.contains("drawer-open")) scrollPositions.set(activeDrawer, drawer.scrollTop);
     const selectedTab = tabs.find((tab) => tab.dataset.drawerTarget === activeDrawer);
     if (drawer.contains(document.activeElement)) selectedTab?.focus();
     shell.classList.remove("drawer-open");
@@ -592,7 +598,7 @@ function setupControlDrawers() {
   closeButton?.addEventListener("click", closeDrawer);
   scrim?.addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && shell.classList.contains("drawer-open")) closeDrawer();
+    if (event.key === "Escape" && !document.querySelector("dialog[open]") && shell.classList.contains("drawer-open")) closeDrawer();
   });
 }
 const SURFACE_PATCH_UI_PRESETS = {
@@ -753,6 +759,8 @@ function fillPresetSelect(select, presets, kind = "geomorphology") {
   }
 }
 
+let analysisStale = false;
+let analysisFrame = 0;
 populateTerrainPresetOptions();
 appendParameterLayerOptions();
 writeParams(params);
@@ -766,6 +774,11 @@ async function boot() {
   modelWorker = createModelWorker();
   renderer = new TerrainRenderer(sceneNode);
   bindUi();
+  setupWorkspace({renderer,canApply:()=>Boolean(model),apply:async(grid,photo)=>{
+    await applyDataBundle(mergeLayerBundle(uploadedLayers,readLayerObject(grid,"dem","Mapzen-Terrarium.json")),true);
+    renderer.installImagery(photo,grid.capture);
+    renderer.resetCamera();
+  }});
   const backendConnection = refreshRustBackendConnection();
   await rebuildTerrain();
   await backendConnection;
@@ -1083,12 +1096,18 @@ function bindUi() {
   ["worldView", "sectionPosition", "subsurfaceDisplayScale", "sky3DEnabled", "water3DEnabled", "caveLengthM", "caveRadiusM", "caveDepthM"].forEach(id => {
     ui[id]?.addEventListener("change", () => {
       renderer.leaveOrganismInspector();
+      if(id==="sky3DEnabled" || id==="water3DEnabled"){
+        refreshSceneVisibilityControls();
+        return;
+      }
       if(id==="worldView" && ui.worldView.value==="cave")ui.subsurfaceDisplayScale.value="1";
       if (id === "worldView" && ui.worldView.value === "underwater") {
         viewMode.value = "landscape";
         ui.water3DEnabled.checked = true;
-        renderer.updateView("landscape");
-        drawAnalysis();
+        if(renderer.viewMode!=="landscape"){
+          renderer.updateView("landscape");
+          drawAnalysis();
+        }
       }
       params = readParams();
       const stats = renderer.updateWorldViewOptions(params);
@@ -1101,7 +1120,6 @@ function bindUi() {
   viewMode.addEventListener("change", () => {
     if (!model) return;
     renderer.updateView(viewMode.value);
-    renderer.updateSceneVisibility?.(readParams(), viewMode.value);
     if (["subsurface", "aquifer", "geostress", "subsurfaceConfidence", "undergroundRisk"].includes(viewMode.value)) {
       ui.worldView.value = "section";
       ui.sectionPosition.disabled = false;
@@ -1206,8 +1224,13 @@ function bindUi() {
     canvas.setPointerCapture(event.pointerId);
     paintAt(event);
   });
+  let hoverFrame=0, hoverEvent;
   canvas.addEventListener("pointermove", (event) => {
-    updateReadout(event);
+    hoverEvent=event;
+    if(!hoverFrame)hoverFrame=requestAnimationFrame(()=>{
+      hoverFrame=0;
+      if(canvas.offsetWidth)updateReadout(hoverEvent);
+    });
     if (infrastructureRegionSelection.active) {
       if (infrastructureRegionSelection.dragging) updateInfrastructureRegionSelection(event);
       return;
@@ -1263,8 +1286,14 @@ async function applyDataBundle(bundle, useCapture) {
     }
     writeAoi({...readAoi(),lat:a.lat,lon:a.lon,sizeKm:a.sizeKm});
     ui.latitude.value = String(a.lat);
+    ui.verticalScale.value = "1";
+    ui.subsurfaceDisplayScale.value = String(Math.max(1,Math.min(20,Math.round(a.sizeKm/6.4))));
     ui.seaLevel.value = "0";
     ui.externalDataWeight.value = "1";
+    ui.worldView.value="solid";
+    ui.sectionPosition.disabled=true;
+    viewMode.value="landscape";
+    for(const button of document.querySelectorAll("[data-mode]"))button.setAttribute("aria-pressed",String(button.dataset.mode==="solid"));
     clearInfrastructureRegionSelection();
   }
   uploadedLayers = bundle;
@@ -2602,6 +2631,7 @@ function updateTerminalBasinStatus() {
 }
 
 async function rebuildTerrain() {
+  clearTimeout(runTimer);
   markModelRefreshNeeded("build");
   const job = ++modelJobSerial;
   const requestStartedAt = performance.now();
@@ -2638,6 +2668,7 @@ async function rebuildTerrain() {
 }
 
 async function runExistingModel(label = "演算") {
+  clearTimeout(runTimer);
   if (!model) return;
   if (pendingModelRefreshMode === "build") {
     await rebuildTerrain();
@@ -2868,6 +2899,18 @@ function updateReadout(event) {
 
 function drawAnalysis(dirtyBounds = null) {
   if (!model) return;
+  if(analysisFrame){
+    cancelAnimationFrame(analysisFrame);
+    analysisFrame=0;
+    analysisStale=true;
+  }
+  const shell=document.getElementById("appShell");
+  if(!shell.classList.contains("drawer-open") || shell.dataset.activeDrawer!=="analysis"){
+    analysisStale=true;
+    return;
+  }
+  if(analysisStale)dirtyBounds=null;
+  analysisStale=false;
   const n = model.n;
   let forceFull = false;
   if (canvas.width !== n) {
@@ -2881,29 +2924,49 @@ function drawAnalysis(dirtyBounds = null) {
   const bounds = forceFull ? null : analysisDirtyBounds(dirtyBounds, n);
   const width = bounds ? bounds.x1 - bounds.x0 + 1 : n;
   const height = bounds ? bounds.y1 - bounds.y0 + 1 : n;
-  const image = ctx.createImageData(width, height);
-  const data = image.data;
   const mode = viewMode.value;
-
-  for (let yy = 0; yy < height; yy += 1) {
-    const y = (bounds?.y0 ?? 0) + yy;
-    for (let xx = 0; xx < width; xx += 1) {
-      const x = (bounds?.x0 ?? 0) + xx;
-      const i = y * n + x;
-      const [r, g, b] = colorForValue(model, params, mode, i);
-      const p = (yy * width + xx) * 4;
-      data[p] = r;
-      data[p + 1] = g;
-      data[p + 2] = b;
-      data[p + 3] = 255;
+  const left=bounds?.x0??0, top=bounds?.y0??0;
+  const chunked=width*height>131072;
+  const rows=chunked ? Math.max(1,Math.floor(8192/width)) : height;
+  const image=ctx.createImageData(width,rows);
+  let row=0;
+  if(!bounds)ctx.clearRect(0,0,n,n);
+  updateAnalysisLegend(canvas,model,mode);
+  // Paint full-resolution strips, yielding between batches. A new edit or
+  // layer change cancels stale strips and requests a complete replacement.
+  function paint(){
+    analysisFrame=0;
+    if(!shell.classList.contains("drawer-open") || shell.dataset.activeDrawer!=="analysis"){
+      analysisStale=true;
+      return;
     }
+    const deadline=performance.now()+7;
+    do{
+      const count=Math.min(rows,height-row);
+      let p=0;
+      for(let y=0;y<count;y++){
+        const base=(top+row+y)*n+left;
+        for(let x=0;x<width;x++){
+          const [r,g,b]=colorForValue(model,params,mode,base+x);
+          image.data[p++]=r;
+          image.data[p++]=g;
+          image.data[p++]=b;
+          image.data[p++]=255;
+        }
+      }
+      ctx.putImageData(image,left,top+row,0,0,width,count);
+      row+=count;
+    }while(row<height && performance.now()<deadline);
+    if(row<height){
+      analysisFrame=requestAnimationFrame(paint);
+      return;
+    }
+    drawRiverOverlay(bounds);
+    if (mode === "landscapeConnectivity" || mode === "wildlife") drawLandscapeEcologyOverlay(mode, bounds);
+    if (lastPointerGrid) drawMagnifier(lastPointerGrid.gx, lastPointerGrid.gy);
   }
-
-  ctx.putImageData(image, bounds?.x0 ?? 0, bounds?.y0 ?? 0);
-  drawRiverOverlay(bounds);
-  if (mode === "landscapeConnectivity" || mode === "wildlife") drawLandscapeEcologyOverlay(mode, bounds);
-  updateAnalysisLegend(canvas, model, mode);
-  if (lastPointerGrid) drawMagnifier(lastPointerGrid.gx, lastPointerGrid.gy);
+  if(chunked)analysisFrame=requestAnimationFrame(paint);
+  else paint();
 }
 
 function landscapeCellContext(gx, gy) {

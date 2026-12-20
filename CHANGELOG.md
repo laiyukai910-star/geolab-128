@@ -4,6 +4,10 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- **Workspace:** Satellite map, facilities, wildlife releases, run, layers and camera controls are accessible from the main view. Search tools with Ctrl+K. Long drawers have shortcuts and retain their scroll position.
+- **Real imagery:** Geocode a place or use coordinates from a Google Maps link. Import a matching DEM and switch between satellite or aerial photography and simulated terrain. The imagery stays out of analysis layers and model-worker transfers.
+- **Rendering:** Reduce drawing resolution during camera interaction, restore it when stationary, pause the background scene in the map picker and skip hidden analysis rasters. Large rasters paint in cancellable strips. Surface and immersion can reuse the same terrain volume.
+
 - **Terrain capture.** Fetch a shaded Mapzen elevation preview in Data, drag a square to refine it, then apply or save the DEM. The offline JSON preserves node registration, bounds, acquisition centre, tile URLs and source credits. Complete DEM replacements skip procedural terrain generation.
 - **Surface and subsurface.** The probe follows the rendered triangles, integrates slope area, connected sea area and volume, and exports a depth profile. Boundary columns now carry half or quarter area. Section wetting follows the modelled water table; shallow groundwater affects exposed surfaces. Landform roughness adjustments survive the final material pass.
 - **Underwater.** Connected seawater, substrate, light attenuation and salinity constrain benthic sites. Slow freshwater habitat also uses flow and sediment transport. The submerged view adds rooted seagrass patches, grouped kelp and coral, gravel, sand ripples and moving refracted light. Suitability counts describe sampled sites, not population estimates.

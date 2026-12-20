@@ -30,7 +30,18 @@ results are not site-specific forecasts.
   landform or generated scenic reference, or import a DEM. Change relief, uplift and sea level;
   compare elevation, slope, curvature and roughness maps. The default 128 km / 256² grid has about 502 m between
   samples.
-- **Terrain capture:** In Data, set the centre and extent, then choose **Fetch relief**. Drag
+- **Satellite map:** Search for a place, enter latitude and longitude, or paste a Google Maps
+  URL containing coordinates. Pan or click to move the square, choose its extent and select
+  **Import region**. The imagery switch changes the 3D surface without modifying elevations.
+  Google Maps is a location reference, not the image provider. The global layer uses
+  [Sentinel-2 cloudless](https://s2maps.eu/) by EOX IT Services GmbH (Contains modified Copernicus
+  Sentinel data 2016 & 2017), reprojected from [EOX Maps](https://maps.eox.at/) under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). For the contiguous US, the picker
+  also offers [USDA / USGS The National Map orthoimagery](https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer).
+  Imagery is session-only. The displayed pixel spacing is not a survey accuracy claim. Place
+  searches go to [Open-Meteo / GeoNames](https://open-meteo.com/en/docs/geocoding-api); coordinates
+  and supported URLs are parsed locally. Map and elevation requests require a connection.
+- **Terrain capture:** For elevation only, in Data set the centre and extent, then choose **Fetch relief**. Drag
   a square on the preview to zoom in. **Apply terrain** sets the extent, latitude, DEM weight
   (100%) and sea level (0 m). **Save DEM** writes a JSON file for offline import. Fetching
   [Mapzen elevation tiles](https://registry.opendata.aws/terrain-tiles/) requires a connection;
@@ -130,7 +141,7 @@ massif is not a coastline here, it is the only land there is. 32 km × 32 km, 25
 
 ## Example Workflow
 
-1. In **Terrain**, choose an extent and grid. Apply a continental or landform preset, or import a DEM in **Data**.
+1. Use **Satellite map** for a real area or **Terrain** for a generated map. **Ctrl+K** searches settings, layer names, presets and exports. The top controls switch between surface, section, underwater and cave views.
 2. In **Weather** and **Hydrology**, change precipitation, wind, soil behaviour and channel threshold; rebuild or run the model.
 3. In **Layers**, compare elevation, flow accumulation, flood screening, land cover and subsurface views. Open a section or volume view to inspect the vertical representation.
 4. In **Data**, select an area and add facilities. Check the placement list and suitability output before keeping or editing each feature.
