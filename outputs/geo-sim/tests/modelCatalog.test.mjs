@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {registerHooks} from "node:module";
+import {readFileSync} from "node:fs";
 registerHooks({resolve(s,c,next){return next(s==="three"?new URL("../vendor/three/three.module.js",import.meta.url).href:s.startsWith("three/addons/")?new URL(`../vendor/three/addons/${s.slice(13)}`,import.meta.url).href:s,c)}});
 const THREE = await import("three");
 const {
@@ -9,7 +10,7 @@ const {
 const {PROCEDURAL_ASSET_KINDS} = await import("../src/proceduralAssets.js");
 const {ORGANISM_KINDS} = await import("../src/organismGeometry.js");
 const {proceduralMaterialProfile} = await import("../src/assetPipeline.js");
-const {translate} = await import("../src/localization.js");
+const {CATALOG_NAME_TABLES, cc0ModelNames, organismKindNames} = await import("../src/catalogNames.js");
 
 // The catalogue exists so the model library can be inspected rather than taken on trust, which only
 // works if it is complete: a family the workspace draws but the catalogue omits is a family nobody can
@@ -26,16 +27,43 @@ for (const kind of ORGANISM_KINDS) {
 assert.equal(entries.filter(entry => entry.family === "procedural").length, PROCEDURAL_ASSET_KINDS.length);
 assert.equal(entries.filter(entry => entry.family === "organism").length, ORGANISM_KINDS.length);
 
-// Every entry has to answer where it came from and under what licence, and its label has to read in an
-// English interface, or the catalogue raises provenance questions it cannot answer.
+// Every entry has to answer where it came from and under what licence, and it has to carry a readable
+// name in both interface languages: a raw pipeline id is neither Chinese nor a model name a reader can
+// use. English labels must not contain Han characters and Chinese labels must contain them.
+const HAN = /[\u3400-\u9fff]/;
 for (const entry of entries) {
   assert.ok(CATALOG_FAMILIES.some(family => family.id === entry.family), `${entry.id} has unknown family ${entry.family}`);
   assert.ok(entry.licence && entry.licence.length >= 3, `${entry.id} has no licence`);
   assert.ok(entry.source && entry.source.length >= 3, `${entry.id} has no source`);
-  assert.doesNotMatch(translate(entry.labelZh), /[\u3400-\u9fff]/,
-    `catalogue label "${entry.labelZh}" still reads as Chinese in an English interface`);
+  assert.match(entry.labelZh, HAN, `${entry.id} needs a Chinese display name, found "${entry.labelZh}"`);
+  assert.ok(entry.labelEn && entry.labelEn.length >= 2, `${entry.id} needs an English display name`);
+  assert.doesNotMatch(entry.labelEn, HAN, `catalogue English label "${entry.labelEn}" still reads as Chinese`);
+  assert.ok(entry.descriptionZh && entry.descriptionZh.length > 3, `${entry.id} needs a Chinese description`);
+  assert.ok(entry.descriptionEn && entry.descriptionEn.length > 3, `${entry.id} needs an English description`);
+  assert.doesNotMatch(entry.descriptionEn, HAN, `catalogue English description "${entry.descriptionEn}" still reads as Chinese`);
   assert.ok(proceduralMaterialProfile(entry.family === "procedural" ? entry.id : "broadleaf-canopy").materialClass,
     `${entry.id} must resolve to a material profile`);
+}
+assert.ok(!entries.some(entry => entry.labelZh === entry.id || entry.labelEn === entry.id),
+  "no catalogue entry may fall back to its raw id as its display name");
+
+// The bundled collection's names come from the manifest's model list and a name table; every bundled
+// model the collection ships has to have both names, or the picker falls back to `tree_default_fall`.
+const manifest = JSON.parse(readFileSync(new URL("../vendor/cc0/nature-kit/manifest.json", import.meta.url), "utf8"));
+for (const model of manifest.models) {
+  const names = cc0ModelNames(model);
+  assert.match(names.zh, HAN, `bundled model ${model.id} needs a Chinese name`);
+  assert.ok(names.en && names.en.length >= 2, `bundled model ${model.id} needs an English name`);
+  assert.doesNotMatch(names.en, HAN, `bundled model ${model.id} English name reads as Chinese`);
+  assert.match(names.descriptionZh, HAN, `bundled model ${model.id} needs a Chinese description`);
+  assert.doesNotMatch(names.descriptionEn, HAN, `bundled model ${model.id} English description reads as Chinese`);
+}
+assert.equal(CATALOG_NAME_TABLES.bundled.length, manifest.models.length, "the bundled name table must cover every model in the manifest");
+assert.equal(CATALOG_NAME_TABLES.organisms.length, ORGANISM_KINDS.length, "the organism name table must cover every morphotype");
+for (const kind of ORGANISM_KINDS) {
+  const names = organismKindNames(kind);
+  assert.match(names.zh, HAN, `organism ${kind} needs a Chinese name`);
+  assert.doesNotMatch(names.en, HAN, `organism ${kind} English name reads as Chinese`);
 }
 
 // Family counts must describe the entries that are actually there.

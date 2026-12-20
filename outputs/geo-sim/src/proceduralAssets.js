@@ -60,6 +60,20 @@ const SEMANTIC_ASSET_KIND = new Map([
   ["区块推荐设施预览标记", "placement-beacon"], ["区块微分区设施锚点", "placement-beacon"]
 ]);
 
+// The first Chinese label a kind carries in the placement vocabulary is its display name. One kind can
+// appear under several semantic labels (a truss tower is a water-tower leg, a cable-car pylon or a
+// fire-lookout tower); the catalogue uses the first and overrides the few where a generic name reads
+// better in a list of models.
+const SEMANTIC_KIND_LABELS_ZH = new Map();
+for (const [label, kind] of SEMANTIC_ASSET_KIND) {
+  if (!SEMANTIC_KIND_LABELS_ZH.has(kind)) SEMANTIC_KIND_LABELS_ZH.set(kind, label);
+}
+
+/** The Chinese display name a procedural kind already carries, or null for a kind without one. */
+export function semanticAssetLabelZh(kind) {
+  return SEMANTIC_KIND_LABELS_ZH.get(kind) ?? null;
+}
+
 const EXPLICIT_KINDS = [
   ...ORGANISM_KINDS.map(kind=>`wildlife-organism-${kind}`),
   "wildlife-torso", "wildlife-head", "wildlife-muzzle", "wildlife-ear", "wildlife-eye",

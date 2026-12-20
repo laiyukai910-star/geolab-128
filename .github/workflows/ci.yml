@@ -71,6 +71,7 @@ jobs:
           node outputs/geo-sim/tests/layerCatalog.test.mjs
           node outputs/geo-sim/tests/parameterLayers.test.mjs
           node outputs/geo-sim/tests/modelCatalog.test.mjs
+          node outputs/geo-sim/tests/localization.test.mjs
           node outputs/geo-sim/tests/terrainSurface.test.mjs
           node outputs/geo-sim/tests/geoLithology.test.mjs
           node outputs/geo-sim/tests/geologyStructure.test.mjs

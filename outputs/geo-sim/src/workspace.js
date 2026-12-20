@@ -158,6 +158,13 @@ export function setupWorkspace({renderer,apply,canApply}) {
     input.setAttribute("aria-label",input.placeholder);
     $("openImagery").title=local("卫星取图|Satellite map");
     $("viewMode").setAttribute("aria-label",local("地图图层|Map layer"));
+    // The selector lives in the workbar, which is a skip region, so its accessible name is set here.
+    $("localeSelect")?.setAttribute("aria-label",local("界面语言|Application language"));
+    // The map picker is a skip region (its options are source names and its labels come from data-label
+    // pairs), so its placeholder and source selector's accessible name are set here.
+    $("photoSource")?.setAttribute("aria-label",local("影像来源|Imagery"));
+    const locationInput=$("locationQuery");
+    if(locationInput)locationInput.placeholder=local("优胜美地|Yosemite");
     for(const id of ["findAction","runNow","openImagery"])$(id).setAttribute("aria-label",$(id).querySelector("span").textContent);
     syncView();
   }

@@ -36,8 +36,10 @@ const RAMPS = Object.freeze({
   growth: [[232, 232, 214], [196, 214, 164], [146, 186, 122], [94, 148, 96], [52, 104, 76]]
 });
 
-const layer = (id, path, labelZh, unitZh, group, ramp, domain, scale = "linear", note = "") =>
-  Object.freeze({ id, path, labelZh, unitZh, group, ramp, domain, scale, note });
+// `note` is the Chinese key sentence the legend prints; `noteEn` is its English counterpart. Both are
+// optional because most layers are readable from their scale alone.
+const layer = (id, path, labelZh, unitZh, group, ramp, domain, scale = "linear", note = "", noteEn = "") =>
+  Object.freeze({ id, path, labelZh, unitZh, group, ramp, domain, scale, note, noteEn });
 
 /*
  * Every entry below was checked against the field's measured distribution before it was added: a layer
@@ -49,14 +51,19 @@ export const PARAMETER_LAYERS = Object.freeze([
   // These are the counterparts of the 0-1 hazard indices: the same assessment expressed as a depth of
   // water, a velocity, a safety factor or a moisture content, which is what makes it checkable.
   layer("floodDepthDimensional", "hazards.dimensional.floodDepthM", "洪水淹没深度", "m", "hazard", RAMPS.water, [0, 1.2], "linear",
+    "洪水风险模型估算的淹没深度，不代表实测淹没范围",
     "modelled depth on the flood-screening surface, not a surveyed flood extent"),
   layer("floodVelocity", "hazards.dimensional.floodVelocityMs", "洪水流速", "m/s", "hazard", RAMPS.slate, [0.005, 2.4], "log",
+    "风险筛查估算值，非水动力模拟结果",
     "screening velocity, not a hydraulic solution"),
   layer("factorOfSafety", "hazards.dimensional.factorOfSafety", "边坡安全系数", "—", "hazard", RAMPS.safety, [1, 200], "log",
+    "1 表示极限平衡，高值仅表示未识别到明显失稳因素",
     "limit-equilibrium screening factor; 1.0 is limiting equilibrium, and a high value means the screen found no driver"),
   layer("waterDeficitDimensional", "hazards.dimensional.waterDeficitMm", "水分盈亏", "mm", "hazard", RAMPS.deficit, [-1300, 320], "linear",
+    "降水量减去潜在蒸散量，负值表示缺水",
     "precipitation minus potential evapotranspiration; negative is a deficit"),
   layer("fineFuelMoisture", "hazards.dimensional.fineFuelMoisture", "细小可燃物含水率", "—", "hazard", RAMPS.water, [0.25, 0.29], "linear",
+    "水分质量与可燃物干重之比，估算值接近平衡含水率",
     "fraction of dry mass; the range is narrow because the screen keeps it near the fuel's equilibrium"),
   // --- Hazard, as the current simulation time -----------------------------------------------------
   layer("currentFloodHazard", "hazards.currentFloodHazard", "当前时刻洪水风险", "—", "hazardTime", RAMPS.risk, [0, 1], "linear"),
@@ -66,11 +73,14 @@ export const PARAMETER_LAYERS = Object.freeze([
   layer("currentHazardIndex", "hazards.currentHazardIndex", "当前时刻综合危险度", "—", "hazardTime", RAMPS.risk, [0, 1], "linear"),
   layer("currentProjectedVegetation", "hazards.currentProjectedVegetation", "当前时刻植被投影", "—", "hazardTime", RAMPS.growth, [0, 1], "linear"),
   layer("projectedVegetation", "hazards.projectedVegetation", "情景末期植被投影", "—", "hazardTime", RAMPS.growth, [0, 1], "linear",
+    "模拟结束时的植被覆盖预测",
     "vegetation the scenario projects at the end of its simulation time"),
   // --- Channel and hillslope hydraulics, in physical units ----------------------------------------
   layer("channelDepth", "hydraulics.channelDepthM", "河道水深", "m", "hydraulics", RAMPS.water, [0.05, 4], "log",
+    "有限宽河道的正常水深估算，未考虑回水效应",
     "normal-depth estimate for a finite-width channel, not a backwater solution"),
   layer("channelWidth", "hydraulics.channelWidthM", "河道宽度", "m", "hydraulics", RAMPS.water, [0, 40], "linear",
+    "根据流量、坡降、河谷约束和根系估算，非实测断面",
     "width estimated from discharge, slope, confinement and roots; not a surveyed cross section"),
   layer("shearStress", "hydraulics.shearStressPa", "床面剪切应力", "Pa", "hydraulics", RAMPS.slate, [0.05, 250], "log"),
   layer("sedimentTransport", "hydraulics.sedimentTransportIndex", "输沙强度指标", "—", "hydraulics", RAMPS.earth, [0, 12], "linear"),
@@ -79,6 +89,7 @@ export const PARAMETER_LAYERS = Object.freeze([
   // Hydrologically filled elevation: the surface the router actually sees, with closed depressions
   // raised to their spill point. The difference from the raw height is what shows where they were.
   layer("filledElevation", "filledHeight", "填洼后高程", "m", "hydraulics", RAMPS.earth, [400, 1400], "linear",
+    "汇流计算中将洼地填至溢流点后的高程，非实测水位",
     "depressions raised to their spill point for routing; not a surveyed water surface"),
   // --- Flow direction ----------------------------------------------------------------------------
   layer("flowAngle", "dInfinityAngleDeg", "流向方位角", "°", "flow", null, [0, 360], "circular"),
@@ -91,6 +102,7 @@ export const PARAMETER_LAYERS = Object.freeze([
   layer("fractureRisk", "subsurface.columnFractureRisk", "岩体破裂风险", "—", "subsurface", RAMPS.risk, [0.2, 0.75], "linear"),
   layer("liquefactionRisk", "subsurface.columnLiquefactionRisk", "液化风险", "—", "subsurface", RAMPS.risk, [0, 0.5], "linear"),
   layer("inferenceReliability", "subsurface.columnInferenceReliability", "地下推断可信度", "—", "subsurface", RAMPS.growth, [0.4, 0.6], "linear",
+    "反映地下剖面中依赖推断而非观测的程度",
     "how much of the column rests on inference rather than observation"),
   // --- Surface properties ------------------------------------------------------------------------
   layer("interceptionCapacity", "surface.interceptionCapacity", "冠层截留容量", "mm", "surface", RAMPS.growth, [1, 8], "linear"),
@@ -165,7 +177,8 @@ export function parameterLayerLegend(id) {
     min: entry.domain[0],
     max: entry.domain[1],
     scale: entry.scale === "log" ? "log" : "linear",
-    note: entry.note || ""
+    note: entry.note || "",
+    noteEn: entry.noteEn || ""
   };
 }
 

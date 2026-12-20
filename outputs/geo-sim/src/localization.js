@@ -369,6 +369,34 @@ const EXACT = Object.freeze({
   "无顶点色": "no vertex colours",
   "材质": "material",
   "CC0 自然套件不可用": "CC0 nature kit unavailable",
+  // Interface chrome, field labels and example text. These are Chinese sources like the rest of the
+  // interface; the English column is what the English interface shows.
+  "语言": "Language",
+  "界面语言": "Application language",
+  "简体中文": "简体中文",
+  "X 坐标 (km)": "X km",
+  "Y 坐标 (km)": "Y km",
+  "水文土壤组 (HSG)": "HSG",
+  "叶面积指数 (LAI)": "LAI",
+  "饱和导水率 Ksat (mm/hr)": "Ksat mm/hr",
+  "有效含水量 AWC (mm)": "AWC mm",
+  "地形位置指数 (TPI)": "TPI",
+  "前 1 名": "Top 1",
+  "前 2 名": "Top 2",
+  "前 3 名": "Top 3",
+  "Mapzen 地形瓦片 · AWS 开放数据 · 数据来源": "Mapzen Terrain Tiles · AWS Open Data · Credits",
+  "优胜美地": "Yosemite",
+  "DEM 预览": "DEM preview",
+  "影像来源": "Imagery",
+  "展示资产，非实测标本": "display asset, not a surveyed specimen",
+  "应急避难中心": "Evacuation shelter",
+  "河流育苗设施": "River hatchery",
+  "海底水深 m，可多选": "Sea depth (m) · multiple files",
+  "地下水埋深 m，可多选": "Water-table depth (m) · multiple files",
+  "自动最适区": "Automatic best block",
+  "待执行": "Pending",
+  "已执行": "Applied",
+  "已清空待执行投放批次，现有种群状态保留": "Queued release batches cleared; current population state kept",
   "危险性（物理量）": "Hazard (physical units)",
   "危险性（当前时刻）": "Hazard (current time)",
   "水文与水力": "Hydrology and hydraulics",
@@ -631,6 +659,17 @@ function readStoredLocale() {
   } catch {
     return DEFAULT_LOCALE;
   }
+}
+
+/**
+ * A Chinese source string in the active interface language. `translate` always goes Chinese to English,
+ * which is right for the English interface and wrong for the Chinese one; dynamic text that is built in
+ * JavaScript goes through this instead, so a status line or readout follows the language selector both
+ * ways. In Node (tests, reports) there is no document, so the default English interface applies.
+ */
+export function localize(source) {
+  const lang = typeof document !== "undefined" ? document.documentElement.lang : "";
+  return lang === "zh-CN" ? source : translate(source);
 }
 
 export function setupLocalization() {

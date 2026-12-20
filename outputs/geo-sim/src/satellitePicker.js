@@ -12,6 +12,24 @@ export function createPicker({apply,renderer,local,canApply}){
   const dialog=$("mapPicker"),note=$("mapNote"),source=$("photoSource");
   const lat=$("pickLat"),lon=$("pickLon"),size=$("pickSize"),submit=$("useRegion");
   const map=L.map("satelliteCanvas",{zoomSnap:.25,maxZoom:19,minZoom:2,attributionControl:true});
+  // Leaflet writes its own English controls and attribution title. The picker is a skip region, so those
+  // are localized here and refreshed when the language selector changes.
+  const syncMapChrome=()=>{
+    for(const [cls,pair] of [[".leaflet-control-zoom-in","放大|Zoom in"],[".leaflet-control-zoom-out","缩小|Zoom out"]]){
+      const control=document.querySelector("#satelliteCanvas "+cls);
+      if(!control)continue;
+      control.title=local(pair);
+      control.setAttribute("aria-label",local(pair));
+    }
+    map.attributionControl?.setPrefix(`<a href="https://leafletjs.com" title="${local("交互式地图 JavaScript 库|A JavaScript library for interactive maps")}">Leaflet</a>`);
+  };
+  syncMapChrome();
+  window.addEventListener("geolab:localechange",()=>{
+    syncMapChrome();
+    // The picker is a skip region, so its status line is not translated by the DOM walker; rebuild it in
+    // the new language while the dialog is open.
+    if(dialog.open)redraw();
+  });
   const frame=L.rectangle([[0,0],[1,1]],{interactive:false,color:"#52ffcd",weight:2,fillOpacity:.045});
   let base,request,query,applying=false;
   const changeSource=()=>{
@@ -138,6 +156,7 @@ export function createPicker({apply,renderer,local,canApply}){
   dialog.onclose=()=>{
     request?.abort();query?.abort();
     renderer.mapOpen=false;
+    note.textContent="";
   };
   return {open(region){
     lat.value=region?.lat??$("aoiLat").value;lon.value=region?.lon??$("aoiLon").value;

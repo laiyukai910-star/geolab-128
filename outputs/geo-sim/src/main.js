@@ -115,9 +115,11 @@ import {
   CONTINENT_TEMPLATES,
   getContinentTemplate
 } from "./continentTemplates.js";
-import { setupLocalization, translate } from "./localization.js";
+import { localize, setupLocalization, translate } from "./localization.js";
 import { PLANT_SPECIES, ANIMAL_SPECIES, SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { modelCatalogEntries, catalogCounts, buildCatalogAsset, CATALOG_FAMILIES } from "./modelCatalog.js";
+import { CATALOG_REPRESENTATION, catalogMaterialName, catalogTierName } from "./catalogNames.js";
+import { wildlifeGuildLabel } from "./wildlifeLabels.js";
 import { parameterLayersByGroup } from "./parameterLayers.js";
 import { manualInfrastructureCoordinatePairs, manualInfrastructureFeatureBounds } from "./manualInfrastructureFeatureList.js";
 import { buildScenarioSynthesis, makeScenarioSynthesisMarkdown } from "./scenarioSynthesis.js";
@@ -423,6 +425,10 @@ let modelWorker = null;
 let modelJobSerial = 0;
 // The model catalogue's entries, loaded once when the workspace starts.
 let catalogEntries = [];
+// The last catalogue preview (entry + statistics), kept so a language switch can re-render its status
+// line in the new language without rebuilding the mesh.
+let catalogPreview = null;
+const uiIsChinese = () => globalThis.__geoLabLocale?.locale === "zh-CN";
 const rustBackendEndpoint = configuredBackendUrl();
 let rustBackendState = {
   status: "connecting",
@@ -663,7 +669,7 @@ function populateWildlifeReleaseSpeciesOptions() {
   }
   for (const [guild, speciesRows] of grouped) {
     const group = document.createElement("optgroup");
-    group.label = localizedWildlifeGuild(guild);
+    group.label = localizedWildlifeGuild(guild, zh);
     for (const species of speciesRows) {
       const option = document.createElement("option");
       option.value = species.id;
@@ -726,30 +732,8 @@ function updateSpecimenHabitat() {
   readout.textContent = parts.join(" \u00b7 ");
 }
 
-function localizedWildlifeGuild(guild) {
-  const labels = {
-    "large-herbivore": "大型草食动物",
-    "mountain-herbivore": "山地草食动物",
-    "small-herbivore": "小型草食动物",
-    "specialist-herbivore": "专食性草食动物",
-    "riparian-herbivore": "滨岸草食动物",
-    grazer: "食草动物",
-    browser: "食叶动物",
-    megaherbivore: "巨型草食动物",
-    omnivore: "杂食动物",
-    "large-omnivore": "大型杂食动物",
-    "apex-predator": "顶级捕食者",
-    mesopredator: "中型捕食者",
-    "riparian-predator": "滨岸捕食者",
-    "aerial-predator": "猛禽",
-    "aerial-scavenger": "空中食腐动物",
-    "marine-predator": "海洋捕食者",
-    "wetland-bird": "湿地鸟类",
-    "marine-bird": "海鸟",
-    frugivore: "果食与种子扩散者",
-    "ecosystem-engineer": "生态系统工程师"
-  };
-  return labels[guild] || guild;
+function localizedWildlifeGuild(guild, chinese = true) {
+  return wildlifeGuildLabel(guild, chinese);
 }
 
 function fillPresetSelect(select, presets, kind = "geomorphology") {
@@ -1050,6 +1034,9 @@ function bindUi() {
   window.addEventListener("geolab:localechange", () => {
     populateSpeciesSpecimens();
     populateWildlifeReleaseSpeciesOptions();
+    // The catalogue's option labels, optgroup headings and preview summary are built in JavaScript, so
+    // they follow the language selector explicitly rather than through the DOM translator.
+    populateModelCatalog().catch(() => {});
   });
   document.getElementById("leaveOrganismInspector")?.addEventListener("click",()=>renderer.leaveOrganismInspector());
   document.getElementById("leaveReferenceInspector")?.addEventListener("click",()=>renderer.leaveOrganismInspector());
@@ -1224,6 +1211,8 @@ function bindUi() {
   [scenarioTitle, scenarioPurpose, scenarioNotes].forEach((control) => control?.addEventListener("input", updateScenarioSynthesis));
   window.addEventListener("geolab:localechange", updateScenarioSynthesis);
   window.addEventListener("geolab:localechange", updateEcosystemFunctionReadout);
+  window.addEventListener("geolab:localechange", updateWildlifeReleaseReadout);
+  window.addEventListener("geolab:localechange", updateRuntimeLabel);
   window.addEventListener("geolab:localechange", updateRustBackendReadout);
   window.addEventListener("geolab:localechange", updatePhysicalCouplingReadout);
   window.addEventListener("geolab:localechange", updateTerminalBasinStatus);
@@ -2503,41 +2492,49 @@ function clearWildlifeReleaseBatches() {
 function updateWildlifeReleaseReadout() {
   if (!wildlifeReleaseQueue) return;
   wildlifeReleaseQueue.replaceChildren();
+  const locale = globalThis.__geoLabLocale?.locale === "zh-CN" ? "zh" : "en";
+  const zh = locale === "zh";
   if (!wildlifeReleaseBatches.length) {
-    wildlifeReleaseQueue.textContent = "尚未加入投放批次";
+    wildlifeReleaseQueue.textContent = zh ? "尚未加入投放批次" : "No release batch queued";
     return;
   }
   const title = document.createElement("strong");
-  title.textContent = `投放队列 ${wildlifeReleaseBatches.length} 批`;
+  title.textContent = zh
+    ? `投放队列 ${wildlifeReleaseBatches.length} 批`
+    : `Release queue: ${wildlifeReleaseBatches.length} batch${wildlifeReleaseBatches.length === 1 ? "" : "es"}`;
   wildlifeReleaseQueue.appendChild(title);
   const applied = new Set(model?.wildlife?.appliedReleaseBatchIds || []);
   const outcomes = new Map((model?.wildlife?.releaseOutcomes || []).map((row) => [row.batchId, row]));
-  const locale = globalThis.__geoLabLocale?.locale === "zh-CN" ? "zh" : "en";
   for (const batch of wildlifeReleaseBatches.slice(-12)) {
     const species = WILDLIFE_SPECIES.find((row) => row.id === batch.speciesId);
     const outcome = outcomes.get(batch.batchId);
     const row = document.createElement("div");
-    const destination = batch.targetBlockId === null ? localizedReleaseHabitat(batch.targetHabitat) : `区块 ${batch.targetBlockId}`;
+    const destination = batch.targetBlockId === null
+      ? localizedReleaseHabitat(batch.targetHabitat, locale)
+      : (zh ? `区块 ${batch.targetBlockId}` : `block ${batch.targetBlockId}`);
+    const speciesName = zh ? (species?.labelZh || batch.speciesId) : (species?.labelEn || species?.labelZh || batch.speciesId);
     const outcomeStatus = outcome ? localizedReleaseOutcomeStatus(outcome.status, locale) : "";
     row.textContent = outcome
-      ? locale === "zh"
-        ? `${species?.labelZh || batch.speciesId} × ${batch.count} · ${destination} · 存活 ${Math.round(outcome.survivingCount)} (${Math.round(outcome.survivalRate * 100)}%) · ${outcomeStatus}`
-        : `${species?.id || batch.speciesId} × ${batch.count} · ${batch.targetBlockId === null ? batch.targetHabitat : `block ${batch.targetBlockId}`} · survivors ${Math.round(outcome.survivingCount)} (${Math.round(outcome.survivalRate * 100)}%) · ${outcomeStatus}`
-      : `${species?.labelZh || batch.speciesId} × ${batch.count} · ${destination} · ${applied.has(batch.batchId) ? "已执行" : "待执行"}`;
+      ? zh
+        ? `${speciesName} × ${batch.count} · ${destination} · 存活 ${Math.round(outcome.survivingCount)} (${Math.round(outcome.survivalRate * 100)}%) · ${outcomeStatus}`
+        : `${speciesName} × ${batch.count} · ${destination} · survivors ${Math.round(outcome.survivingCount)} (${Math.round(outcome.survivalRate * 100)}%) · ${outcomeStatus}`
+      : `${speciesName} × ${batch.count} · ${destination} · ${applied.has(batch.batchId) ? (zh ? "已执行" : "applied") : (zh ? "待执行" : "pending")}`;
     wildlifeReleaseQueue.appendChild(row);
   }
 }
 
-function localizedReleaseHabitat(value) {
-  return ({
-    best: "自动最适区",
-    forest: "森林",
-    wetland: "湿地与滨岸",
-    mountain: "山地",
-    grassland: "草原",
-    coast: "海岸",
-    "urban-edge": "城镇边缘"
-  })[value] || value;
+function localizedReleaseHabitat(value, locale = globalThis.__geoLabLocale?.locale === "zh-CN" ? "zh" : "en") {
+  const labels = {
+    best: ["自动最适区", "Automatic best block"],
+    forest: ["森林", "Forest"],
+    wetland: ["湿地与滨岸", "Wetland and shore"],
+    mountain: ["山地", "Mountain"],
+    grassland: ["草原", "Grassland"],
+    coast: ["海岸", "Coast"],
+    "urban-edge": ["城镇边缘", "Urban edge"]
+  };
+  const pair = labels[value];
+  return pair ? pair[locale === "zh" ? 0 : 1] : value;
 }
 
 function updateEcosystemFunctionReadout() {
@@ -2921,7 +2918,7 @@ function updateColumnProbe() {
   const area = terrainMeasurement();
   const rows = [`${zh?"水平面积":"Plan"} ${f(area.planKm2,2)} km² · ${zh?"坡面":"Surface"} ${f(area.surfaceKm2,2)} km²`,
     `${zh?"海域":"Sea"} ${f(area.marineKm2,3)} km² · ${zh?"海床":"Seabed"} ${f(area.seabedKm2,3)} km² · ${f(area.marineVolumeM3/1e9,5)} km³`,
-    `X ${f(gx*model.cellSizeKm,3)} km · Y ${f(gy*model.cellSizeKm,3)} km`];
+    `${zh ? "X 坐标" : "X"} ${f(gx*model.cellSizeKm,3)} km · ${zh ? "Y 坐标" : "Y"} ${f(gy*model.cellSizeKm,3)} km`];
   if (p) rows.push(`TIN · ${f(p.elevationM)} m · ${f(p.slopeDeg)}° · ${zh?"坡向":"Aspect"} ${f(p.aspectDeg)}°`);
   if (p?.layer != null) {
     const rock = SUBSURFACE_LITHOLOGY[p.lithology];
@@ -3155,18 +3152,35 @@ function drawRiverOverlay(bounds = null) {
 function appendParameterLayerOptions() {
   const select = document.getElementById("viewMode");
   if (!select) return;
+  const labels = [];
   for (const group of parameterLayersByGroup()) {
     const optionGroup = document.createElement("optgroup");
-    optionGroup.label = translate(group.labelZh);
+    optionGroup.dataset.i18nSkip = "";
+    labels.push(zh => { optionGroup.label = zh ? group.labelZh : translate(group.labelZh); });
     for (const entry of group.layers) {
       const option = document.createElement("option");
       option.value = entry.id;
-      option.textContent = translate(entry.labelZh);
-      option.title = `${entry.path} · ${entry.unitZh}${entry.note ? ` · ${translate(entry.note)}` : ""}`;
+      labels.push(zh => {
+        option.textContent = zh ? entry.labelZh : translate(entry.labelZh);
+        const unit = entry.unitZh === "—" ? "" : entry.unitZh;
+        const note = zh ? entry.note : (entry.noteEn || entry.note);
+        option.title = [option.textContent, unit, note].filter(Boolean).join(" · ");
+      });
       optionGroup.appendChild(option);
     }
     select.appendChild(optionGroup);
   }
+  const refresh = () => labels.forEach(update => update(uiIsChinese()));
+  refresh();
+  window.addEventListener("geolab:localechange", refresh);
+}
+
+function catalogDisplayName(entry, chinese = uiIsChinese()) {
+  return chinese ? entry.labelZh : (entry.labelEn || entry.labelZh);
+}
+
+function catalogDisplayDescription(entry, chinese = uiIsChinese()) {
+  return chinese ? (entry.descriptionZh || entry.description || "") : (entry.descriptionEn || entry.description || "");
 }
 
 async function populateModelCatalog() {
@@ -3175,6 +3189,8 @@ async function populateModelCatalog() {
   if (!select) return;
   const entries = await modelCatalogEntries();
   catalogEntries = entries;
+  const zh = uiIsChinese();
+  const selected = select.value;
   const groups = new Map(CATALOG_FAMILIES.map(family => [family.id, []]));
   for (const entry of entries) groups.get(entry.family)?.push(entry);
   select.innerHTML = "";
@@ -3182,23 +3198,38 @@ async function populateModelCatalog() {
     const members = groups.get(family.id) || [];
     if (!members.length) continue;
     const group = document.createElement("optgroup");
-    group.label = `${translate(family.labelZh)} (${members.length})`;
+    group.label = `${zh ? family.labelZh : translate(family.labelZh)} (${members.length})`;
     for (const member of members) {
       const option = document.createElement("option");
       option.value = `${family.id}:${member.id}`;
-      option.textContent = member.labelZh;
-      option.title = translate(member.description || "");
+      option.textContent = catalogDisplayName(member, zh);
+      option.title = catalogDisplayDescription(member, zh);
       group.appendChild(option);
     }
     select.appendChild(group);
   }
+  if (selected && Array.from(select.options).some(option => option.value === selected)) select.value = selected;
   if (status) {
     const counts = catalogCounts(entries);
-    status.textContent = `${translate("模型目录共")} ${entries.length} ${translate("个模型：")}` + CATALOG_FAMILIES
-      .filter(family => counts[family.id])
-      .map(family => `${translate(family.labelZh)} ${counts[family.id]}`)
-      .join(" · ");
+    status.textContent = zh
+      ? `模型目录共 ${entries.length} 个模型：` + CATALOG_FAMILIES
+        .filter(family => counts[family.id])
+        .map(family => `${family.labelZh} ${counts[family.id]}`)
+        .join(" · ")
+      : `Model catalogue: ${entries.length} models: ` + CATALOG_FAMILIES
+        .filter(family => counts[family.id])
+        .map(family => `${translate(family.labelZh)} ${counts[family.id]}`)
+        .join(" · ");
   }
+  refreshCatalogPreviewLine();
+}
+
+// A language switch must re-render the preview's summary line in the new language; the mesh itself is
+// unaffected.
+function refreshCatalogPreviewLine() {
+  if (!catalogPreview) return;
+  const status = document.getElementById("catalogStatus");
+  if (status) status.textContent = catalogStatLine(catalogPreview.stats, catalogPreview.entry);
 }
 
 async function inspectCatalogSelection() {
@@ -3208,28 +3239,39 @@ async function inspectCatalogSelection() {
   if (!select || !status) return;
   const [family, ...rest] = String(select.value).split(":");
   const entry = (catalogEntries || []).find(candidate => candidate.family === family && candidate.id === rest.join(":"));
-  if (!entry) { status.textContent = translate("请先选择一个模型。"); return; }
+  if (!entry) { status.textContent = localize("请先选择一个模型。"); return; }
   const quality = document.getElementById("catalogQuality")?.value || "ultra";
   button.disabled = true;
-  status.textContent = `${translate("正在生成")} ${entry.labelZh} …`;
+  status.textContent = uiIsChinese()
+    ? `正在生成 ${catalogDisplayName(entry)} …`
+    : `${translate("正在生成")} ${catalogDisplayName(entry)} …`;
   try {
     const asset = await buildCatalogAsset(entry, quality);
-    if (!renderer.showInspectorAsset(asset)) { status.textContent = translate("查看器当前不可用。"); return; }
-    status.textContent = catalogStatLine(asset.stats);
+    if (!renderer.showInspectorAsset(asset)) { status.textContent = localize("查看器当前不可用。"); return; }
+    catalogPreview = { entry, stats: asset.stats };
+    status.textContent = catalogStatLine(asset.stats, entry);
   } catch (error) {
-    status.textContent = `${translate("模型未能生成：")}${error instanceof Error ? error.message : String(error)}`;
+    catalogPreview = null;
+    status.textContent = `${localize("模型未能生成：")}${error instanceof Error ? error.message : String(error)}`;
   } finally {
     button.disabled = false;
   }
 }
 
 // The line a reader gets: what it is, how much geometry it carries, and where it came from.
-function catalogStatLine(stats) {
-  return `${stats.id} · ${stats.tier} · ${stats.triangles.toLocaleString("en-US")} ${translate("三角面")}`
-    + ` · ${stats.vertexColors ? translate("含顶点色") : translate("无顶点色")}`
-    + ` · ${translate("材质")} ${stats.materialClass}`
-    + ` · ${stats.licence}`
-    + ` · ${translate(stats.representation)}`;
+function catalogStatLine(stats, entry = null) {
+  const zh = uiIsChinese();
+  const name = entry ? catalogDisplayName(entry, zh) : stats.id;
+  const tier = catalogTierName(stats.tier, zh);
+  const material = catalogMaterialName(stats.materialClass, zh);
+  const triangles = stats.triangles.toLocaleString(zh ? "zh-CN" : "en-US");
+  const colours = zh
+    ? (stats.vertexColors ? "含顶点色" : "无顶点色")
+    : (stats.vertexColors ? "vertex colours" : "no vertex colours");
+  const representation = zh ? CATALOG_REPRESENTATION.zh : (stats.representation || CATALOG_REPRESENTATION.en);
+  return zh
+    ? `${name} · ${tier} · ${triangles} 三角面 · ${colours} · 材质 ${material} · ${stats.licence} · ${representation}`
+    : `${name} · ${tier} · ${triangles} triangles · ${colours} · material ${material} · ${stats.licence} · ${representation}`;
 }
 
 function drawMagnifier(gx, gy) {
@@ -3469,13 +3511,23 @@ function updateMetrics() {
   }
   const sourceText = stats.externalSourceCount ? ` · 真实数据 ${stats.externalSourceCount}` : "";
   subtitle.textContent = `${model.sizeKm} km × ${model.sizeKm} km · ${model.areaKm2} km² · ${model.n}² 网格 · 单元 ${format(model.cellSizeKm * 1000, 1)} m${sourceText}`;
-  runtimeLabel.textContent =
-    model.lastUpdateMode === "temporal"
-      ? `时间快算 ${format(model.temporalRuntimeMs ?? model.runtimeMs, 1)} ms · 静态层复用`
-      : `${Math.round(model.runtimeMs)} ms${modelWorker ? " · 后台线程" : ""}${model.rustAuthoritative?.status === "applied" ? " · Rust 工作层" : ""}`;
+  updateRuntimeLabel();
   updateTerrainPresetStatus();
   updateDataStatus();
   updateScenarioSynthesis();
+}
+
+// The runtime line is built in JavaScript with both languages, so a live language switch refreshes it
+// rather than leaving the English interface to translate a Chinese source it only partly knows.
+function updateRuntimeLabel() {
+  if (!runtimeLabel || !model) return;
+  const runtimeChinese = uiIsChinese();
+  runtimeLabel.textContent =
+    model.lastUpdateMode === "temporal"
+      ? (runtimeChinese
+        ? `时间快算 ${format(model.temporalRuntimeMs ?? model.runtimeMs, 1)} ms · 静态层复用`
+        : `Fast temporal run ${format(model.temporalRuntimeMs ?? model.runtimeMs, 1)} ms · static layers reused`)
+      : `${Math.round(model.runtimeMs)} ms${modelWorker ? (runtimeChinese ? " · 后台线程" : " · Background worker") : ""}${model.rustAuthoritative?.status === "applied" ? (runtimeChinese ? " · Rust 工作层" : " · Rust working layers") : ""}`;
 }
 
 function currentScenarioSynthesis() {
@@ -3595,7 +3647,7 @@ function updatePhysicalCouplingReadout() {
     ? "门控衡量内部约束与联动方向，不代表完成现场校准或专业认证。"
     : "Gates assess internal constraints and coupling direction; they do not imply field calibration or professional certification.";
   const perturbation = document.createElement("div");
-  perturbation.textContent = translate("驱动扰动审计：随联动报告导出，逐链扰动驱动并重跑对应推演阶段。");
+  perturbation.textContent = localize("驱动扰动审计：随联动报告导出，逐链扰动驱动并重跑对应推演阶段。");
   physicalCouplingReadout.append(heading, gateLine, water, evidence, perturbation, boundary);
   const network = state.routingNetwork;
   if (network) {
@@ -3661,13 +3713,13 @@ function exportPhysicalCoupling() {
   if (!model?.physicalCoupling) return;
   const snapshot = model;
   const scenario = params;
-  setStatus(translate("正在运行驱动扰动审计…"));
+  setStatus(localize("正在运行驱动扰动审计…"));
   // The perturbation audit re-runs the derivation stages for each claimed link; yielding a frame first
   // lets the status paint instead of freezing on the previous readout.
   setTimeout(() => {
     const report = buildPhysicalCouplingReport(snapshot, scenario);
     download("geolab-128-physical-coupling.json", "application/json", JSON.stringify(report, null, 2));
-    setStatus(translate("物理联动报告已导出（含驱动扰动审计）"));
+    setStatus(localize("物理联动报告已导出（含驱动扰动审计）"));
   }, 30);
 }
 
@@ -3675,11 +3727,11 @@ function exportPhysicalCouplingCSV() {
   if (!model?.physicalCoupling) return;
   const snapshot = model;
   const scenario = params;
-  setStatus(translate("正在运行驱动扰动审计…"));
+  setStatus(localize("正在运行驱动扰动审计…"));
   setTimeout(() => {
     const report = buildPhysicalCouplingReport(snapshot, scenario);
     download("geolab-128-physical-coupling.csv", "text/csv;charset=utf-8", makePhysicalCouplingCSV(report));
-    setStatus(translate("物理联动 CSV 已导出（含驱动扰动审计）"));
+    setStatus(localize("物理联动 CSV 已导出（含驱动扰动审计）"));
   }, 30);
 }
 

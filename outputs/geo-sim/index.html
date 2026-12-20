@@ -79,9 +79,9 @@
             <h2 id="drawerTitle">地形</h2>
           </div>
           <div class="drawer-header-actions">
-            <label class="language-control" data-i18n-skip>
-              <span>Language</span>
-              <select id="localeSelect" aria-label="Application language">
+            <label class="language-control">
+              <span>语言</span>
+              <select id="localeSelect" aria-label="界面语言">
                 <option value="en">English</option>
                 <option value="zh-CN">简体中文</option>
               </select>
@@ -255,9 +255,9 @@
             <button id="applyCapture" disabled>导入地形</button>
             <button id="saveCapture" disabled>保存 DEM</button>
           </div>
-          <canvas id="terrainPreview" hidden aria-label="DEM" title="拖框放大"></canvas>
+          <canvas id="terrainPreview" hidden aria-label="DEM 预览" title="拖框放大"></canvas>
           <div id="captureStatus" role="status"></div>
-          <a class="terrain-source" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">Mapzen Terrain Tiles · AWS Open Data · Credits</a>
+          <a class="terrain-source" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">Mapzen 地形瓦片 · AWS 开放数据 · 数据来源</a>
           <div class="button-row">
             <button id="buildAcquisitionPlan">生成采集计划</button>
             <button id="exportAcquisitionPlan">导出采集计划</button>
@@ -404,11 +404,11 @@
               </select>
             </label>
             <label>
-              X km
+              X 坐标 (km)
               <input id="surfacePatchX" type="number" min="0" max="128" step="0.1" value="64" />
             </label>
             <label>
-              Y km
+              Y 坐标 (km)
               <input id="surfacePatchY" type="number" min="0" max="128" step="0.1" value="64" />
             </label>
             <label class="wide-field">
@@ -424,7 +424,7 @@
               <input id="surfacePatchLandCover" type="number" min="0" max="100" step="1" value="43" />
             </label>
             <label>
-              HSG
+              水文土壤组 (HSG)
               <input id="surfacePatchSoilGroup" type="number" min="0" max="4" step="1" value="2" />
             </label>
             <label>
@@ -436,7 +436,7 @@
               <input id="surfacePatchVegetationDelta" type="number" min="-1" max="1" step="0.01" value="0" />
             </label>
             <label>
-              LAI
+              叶面积指数 (LAI)
               <input id="surfacePatchLai" type="number" min="0" max="8.5" step="0.1" value="5.1" />
             </label>
             <label>
@@ -448,11 +448,11 @@
               <input id="surfacePatchRootDepth" type="number" min="0" max="5" step="0.05" value="2.2" />
             </label>
             <label>
-              Ksat mm/hr
+              饱和导水率 Ksat (mm/hr)
               <input id="surfacePatchKsat" type="number" min="0" max="260" step="0.1" value="36" />
             </label>
             <label>
-              AWC mm
+              有效含水量 AWC (mm)
               <input id="surfacePatchAwc" type="number" min="0" max="560" step="1" value="180" />
             </label>
             <label>
@@ -579,11 +579,11 @@
               </select>
             </label>
             <label>
-              X km
+              X 坐标 (km)
               <input id="infraX" type="number" min="0" max="128" step="0.1" value="64" />
             </label>
             <label>
-              Y km
+              Y 坐标 (km)
               <input id="infraY" type="number" min="0" max="128" step="0.1" value="64" />
             </label>
             <label class="wide-field">
@@ -890,7 +890,7 @@
               <option value="rootdepth">根系深度</option>
               <option value="impervious">不透水面</option>
               <option value="curvature">曲率</option>
-              <option value="tpi">TPI</option>
+              <option value="tpi">地形位置指数 (TPI)</option>
               <option value="roughness">地表粗糙度</option>
               <option value="landscapeConnectivity">生态连通度</option>
               <option value="wildlife">动物丰富度</option>
@@ -1169,9 +1169,9 @@
             <label>
               &#x63a8;&#x8350;&#x9636;&#x6570;
               <select id="block3DRecommendationRanks">
-                <option value="1" selected>Top 1</option>
-                <option value="2">Top 2</option>
-                <option value="3">Top 3</option>
+                <option value="1" selected>前 1 名</option>
+                <option value="2">前 2 名</option>
+                <option value="3">前 3 名</option>
               </select>
             </label>
             <label>
@@ -1402,7 +1402,7 @@
     </dialog>
     <dialog id="mapPicker" data-i18n-skip>
       <header><i data-symbol="Satellite"></i><strong data-label="卫星取图|Satellite map"></strong>
-        <select id="photoSource" aria-label="Imagery">
+        <select id="photoSource" aria-label="影像来源">
           <option value="global">Sentinel-2 · EOX</option>
           <option value="us">USGS · NAIP (USA)</option>
         </select>
@@ -1412,7 +1412,7 @@
         <div id="satelliteCanvas"></div>
         <div class="map-options">
           <form id="placeSearch"><label data-label="地名、坐标或 Google Maps 链接|Place, lat/lon or Google Maps URL" for="locationQuery"></label>
-            <div class="query-row"><input id="locationQuery" type="search" placeholder="Yosemite" required autocomplete="off"/><button data-hint="搜索|Search"><i data-symbol="Search"></i></button></div>
+            <div class="query-row"><input id="locationQuery" type="search" placeholder="优胜美地" required autocomplete="off"/><button data-hint="搜索|Search"><i data-symbol="Search"></i></button></div>
           </form>
           <div id="locations"></div>
           <label><span data-label="纬度|Latitude"></span><input id="pickLat" type="number" step="any" min="-78" max="78" /></label>

@@ -3,6 +3,16 @@ import * as icons from "../vendor/maps/icons.js";
 const $=id=>document.getElementById(id);
 const zh=()=>globalThis.__geoLabLocale?.locale==="zh-CN";
 const label=pair=>pair.split("|")[zh()?0:1];
+// The calibration comparison reports a source token; the overview shows the name a reader can read.
+const COMPARISON_SOURCE_LABELS=Object.freeze({
+  "model-outlet":["模型出口","Model outlet"],
+  "nearest-modeled-channel":["最近模型河道","Nearest modelled channel"],
+  "gage-nearest-channel":["站点最近河道","Gauge nearest channel"]
+});
+const comparisonSourceName=value=>{
+  const pair=COMPARISON_SOURCE_LABELS[value];
+  return pair?pair[zh()?0:1]:value;
+};
 
 export function bindOverview(getStats){
   const bar=$("overview"),fold=$("metricsFold"),more=$("metricsMore");
@@ -90,6 +100,6 @@ export function renderOverview(s){
     ["图形|Graphics",gpu?.webglVersion],["GPU|GPU",gpu&&label(gpu.hardwareAccelerated===false?"兼容|Fallback":"硬件|Hardware")],
     ["校准偏差|Bias",format(cal?.biasPct,1,"%")],["校准评分|Score",index(cal?.advisor?.overallScore)],
     ["KGE|KGE",index(cal?.hydrograph?.metrics?.kge)],["面积差|Area bias",format(cal?.drainageArea?.areaBiasPct,1,"%")],
-    ["站河距|Gauge",format(cal?.gageLocation?.nearestRiverDistanceKm,2," km")],["比对来源|Source",cal?.comparison?.comparisonSource]]);
+    ["站河距|Gauge",format(cal?.gageLocation?.nearestRiverDistanceKm,2," km")],["比对来源|Source",cal?.comparison?.comparisonSource?comparisonSourceName(cal.comparison.comparisonSource):null]]);
   target.replaceChildren(content);
 }
