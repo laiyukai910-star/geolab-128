@@ -1,6 +1,7 @@
 import { updateAnalysisLegend } from "./analysisLegend.js";
 import { bindTerrainCapture, capturePlan } from "./terrainCapture.js";
 import { setupWorkspace } from "./workspace.js";
+import { mapStroke } from "./channelForm.js";
 import { probeColumn, measureTerrain } from "./continuousGrid.js";
 import { attenuation } from "./waterColumn.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
@@ -165,6 +166,7 @@ const ids = [
   "permeability",
   "flowRouting",
   "riverThreshold",
+  "channelFlowFactor",
   "erosionStrength",
   "verticalScale",
   "microRelief",
@@ -383,7 +385,8 @@ const LOCALIZED_COMPARISON_SOURCES = {
   "gage-nearest-channel": "站点最近河道"
 };
 
-let params = createDefaultParams();
+// Match the desktop's Rust working layer without changing the public engine defaults.
+let params = {...createDefaultParams(),flowRouting:ui.flowRouting.value};
 let aoi = createDefaultAoi();
 let model = null;
 let renderer = null;
@@ -856,6 +859,30 @@ function bindUi() {
   document.getElementById("runModel").addEventListener("click", () => runExistingModel("重新演算"));
   document.getElementById("applyErosion").addEventListener("click", applyErosion);
   document.getElementById("resetCamera").addEventListener("click", () => renderer.resetCamera());
+  const overview=document.getElementById("riverOverview"), audit=document.getElementById("riverHeadAudit");
+  overview.addEventListener("change",()=>{
+    if(!overview.checked)audit.checked=false;
+    refreshSceneVisibilityControls();
+    updateRiverDiagnostics();
+  });
+  audit.addEventListener("change",()=>{
+    if(audit.checked)overview.checked=true;
+    refreshSceneVisibilityControls();
+    updateRiverDiagnostics();
+  });
+  document.getElementById("focusMainRiver").addEventListener("click",()=>{
+    if(viewMode.value!=="landscape"){
+      viewMode.value="landscape";
+      viewMode.dispatchEvent(new Event("change"));
+    }
+    if(ui.worldView.value!=="solid"){
+      ui.worldView.value="solid";
+      ui.worldView.dispatchEvent(new Event("change"));
+    }
+    ui.water3DEnabled.checked=true;
+    refreshSceneVisibilityControls();
+    renderer.focusMainRiver();
+  });
   document.getElementById("loadDataLayers").addEventListener("click", loadExternalDataLayers);
   bindTerrainCapture(grid => applyDataBundle(mergeLayerBundle(uploadedLayers,
     readLayerObject(grid, "dem", "Mapzen-Terrarium.json")), true), download);
@@ -863,6 +890,7 @@ function bindUi() {
   document.getElementById("probeDepth").addEventListener("input", updateColumnProbe);
   window.addEventListener("geolab:localechange", updateColumnProbe);
   window.addEventListener("geolab:localechange", updateBenthicReadout);
+  window.addEventListener("geolab:localechange", updateRiverDiagnostics);
   document.getElementById("saveColumn").addEventListener("click", () => {
     if (!model?.subsurface) return;
     const {gx,gy} = probeLocation();
@@ -966,6 +994,7 @@ function bindUi() {
     "lapseRate",
     "permeability",
     "riverThreshold",
+    "channelFlowFactor",
     "erosionStrength",
     "verticalScale",
     "microRelief",
@@ -1286,6 +1315,9 @@ async function applyDataBundle(bundle, useCapture) {
     }
     writeAoi({...readAoi(),lat:a.lat,lon:a.lon,sizeKm:a.sizeKm});
     ui.latitude.value = String(a.lat);
+    // Preserve a usable drainage density when importing a small square.
+    const limit=Math.max(.01,Math.round(a.sizeKm*a.sizeKm*72/16384*100)/100);
+    ui.riverThreshold.value=String(Math.min(72,limit));
     ui.verticalScale.value = "1";
     ui.subsurfaceDisplayScale.value = String(Math.max(1,Math.min(20,Math.round(a.sizeKm/6.4))));
     ui.seaLevel.value = "0";
@@ -2874,8 +2906,15 @@ function updateReadout(event) {
   const sample = sampleModel(gx, gy);
   const geo = localKmToWgs84(sample.xKm, sample.yKm);
   const ecology = landscapeCellContext(gx, gy);
+  const channel=model.hydraulics?.channelMask?.[cell.index] && cell.channelDepthM>0;
+  const zh=globalThis.__geoLabLocale?.locale==="zh-CN";
   cellReadout.innerHTML = [
     `x ${format(sample.xKm, 3)} km · y ${format(sample.yKm, 3)} km · ${format(geo.lat, 5)}, ${format(geo.lon, 5)}`,
+    ...(channel?[
+      (zh?"最近河网格点 · 宽 × 深 ":"Channel node · W × D ")+format(cell.channelWidthM,2)+" × "+format(cell.channelDepthM,2)+" m · "+
+      format(cell.flowVelocity,2)+" m/s · Q "+format(cell.channelWidthM*cell.channelDepthM*cell.flowVelocity,3)+" m³/s · Fr "+
+      format(cell.flowVelocity/Math.sqrt(9.80665*cell.channelDepthM),2)
+    ]:[]),
     `${Math.round(sample.elevation)} m · 坡度 ${format(sample.slope, 1)}° · 坡向 ${sample.aspect == null ? "—" : format(sample.aspect, 0)+"°"} · ${cell.climate.code} ${cell.climate.name}`,
     `${Math.round(sample.precipitation)} mm/yr · ${format(sample.temperature, 1)} °C · 风 ${format(sample.windSpeed, 1)} m/s @ ${format(sample.windDirection, 0)}°`,
     `数据可信 ${format(cell.dataConfidence?.observedSupport || 0, 2)} · 来源 ${cell.dataConfidence?.sourceCount || 0} · ${cell.dataConfidence?.sources?.join("/") || "推断"} · 自定义 ${format(cell.dataConfidence?.customizedSupport || 0, 2)}`,
@@ -3057,7 +3096,9 @@ function drawRiverOverlay(bounds = null) {
     const fromY = Math.floor(segment.from / model.n);
     const toX = segment.to % model.n;
     const toY = Math.floor(segment.to / model.n);
-    ctx.lineWidth = Math.max(1, segment.order * 0.42);
+    const width=model.hydraulics.channelWidthM[segment.from];
+    if(!(width>0))continue;
+    ctx.lineWidth=mapStroke(width,model.cellSizeKm*1000);
     ctx.beginPath();
     ctx.moveTo(fromX, fromY);
     ctx.lineTo(toX, toY);
@@ -3327,8 +3368,31 @@ function updateBenthicReadout() {
     : `Marine 1% light depth ${depth} m · Suitable samples: coral ${counts.coral}, kelp ${counts.kelp}, seagrass ${counts.seagrass}, pondweed ${counts.pondweed}`;
 }
 
+function updateRiverDiagnostics(){
+  const d=model?.hydraulics?.normalDepthDiagnostics;
+  if(!d)return;
+  const geo=renderer?.river3DStats;
+  const zh=globalThis.__geoLabLocale?.locale==="zh-CN";
+  const lines=[
+    zh?"河宽估算 · 曼宁均匀流":"Estimated widths · Manning uniform flow",
+    (zh?"最大宽度 ":"Max width ")+Number(d.maximumWidthM||0).toFixed(2)+" m",
+    (zh?"小于网格 / 超过网格 ":"Below / above grid spacing ")+d.subgridCells+" / "+d.widerThanCell,
+    (zh?"超临界 / 坡降修正 ":"Supercritical / adjusted slopes ")+d.supercriticalCells+" / "+d.regularizedSlopeCells,
+    (zh?"最大相对残差 ":"Max relative residual ")+d.maximumRelativeResidual.toExponential(2)
+  ];
+  if(geo)lines.push((zh?"逆能坡 / 地形阻断 ":"Rising head / blocked reaches ")+geo.risingHeadEdges+" / "+geo.terrainBlockedEdges);
+  if(geo&&document.getElementById("riverHeadAudit").checked){
+    lines.push((zh?"橙色 · 涉及填洼 ":"Orange · touches fill ")+geo.filledHeadEdges+
+      (zh?" / 玫红 · 其他 ":" / Pink · other ")+(geo.risingHeadEdges-geo.filledHeadEdges));
+  }
+  document.getElementById("riverDiagnostics").replaceChildren(...lines.map(line=>{
+    const div=document.createElement("div");div.textContent=line;return div;
+  }));
+}
+
 function updateMetrics() {
   if (!model) return;
+  updateRiverDiagnostics();
   measurement = null;
   updateColumnProbe();
   updateBenthicReadout();
@@ -3916,6 +3980,9 @@ function readParams() {
     permeability: Number(ui.permeability.value),
     flowRouting: ui.flowRouting.value,
     riverThreshold: Number(ui.riverThreshold.value),
+    channelFlowFactor:clamp(Number(ui.channelFlowFactor.value),.05,10),
+    riverOverview:document.getElementById("riverOverview").checked,
+    riverHeadAudit:document.getElementById("riverHeadAudit").checked,
     erosionStrength: Number(ui.erosionStrength.value),
     verticalScale: Number(ui.verticalScale.value),
     microRelief: Number(ui.microRelief.value),

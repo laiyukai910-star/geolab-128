@@ -71,7 +71,7 @@ export const PARAMETER_LAYERS = Object.freeze([
   layer("channelDepth", "hydraulics.channelDepthM", "河道水深", "m", "hydraulics", RAMPS.water, [0.05, 4], "log",
     "normal-depth estimate for a finite-width channel, not a backwater solution"),
   layer("channelWidth", "hydraulics.channelWidthM", "河道宽度", "m", "hydraulics", RAMPS.water, [0, 40], "linear",
-    "display width bounded for the regional grid; not surveyed channel geometry"),
+    "width estimated from discharge, slope, confinement and roots; not a surveyed cross section"),
   layer("shearStress", "hydraulics.shearStressPa", "床面剪切应力", "Pa", "hydraulics", RAMPS.slate, [0.05, 250], "log"),
   layer("sedimentTransport", "hydraulics.sedimentTransportIndex", "输沙强度指标", "—", "hydraulics", RAMPS.earth, [0, 12], "linear"),
   layer("runoffDepth", "hydroBudget.localRunoffDepthMm", "年径流深", "mm/a", "hydraulics", RAMPS.water, [60, 500], "linear"),

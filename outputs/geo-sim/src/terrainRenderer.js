@@ -825,6 +825,13 @@ export class TerrainRenderer {
     this.viewMode = viewMode;
     this.updateSceneScale(previousSizeKm !== modelSizeKm(model));
     this.buildTerrainMesh(dirtyBounds);
+    // The previous drainage paths no longer describe the edited DEM.
+    // Keep them off the brush preview until the new hydraulic solve arrives.
+    if(this.rivers && dirtyBounds){
+      this.rivers.visible=false;
+      this.riverPreviewStale=true;
+      this.syncRiverInk();
+    }
     if (["section", "underwater", "cave"].includes(params.worldView)) this.focusVolumeView();
     if (typeof globalThis !== "undefined") {
       globalThis.__geoLabTerrainRefreshStats = this.lastTerrainRefreshStats;
@@ -869,8 +876,9 @@ export class TerrainRenderer {
 
   syncImagery(){
     const visible=this.photoEnabled && this.viewMode==="landscape" && this.params?.worldView!=="underwater";
-    for(const tile of this.terrainTiles){
-      const uniforms=tile.mesh.material.userData.terrainSurface.uniforms;
+    for(const tile of this.terrainTiles||[]){
+      const uniforms=tile.mesh.material.userData.terrainSurface?.uniforms;
+      if(!uniforms?.geoImage)continue;
       uniforms.geoImage.value=this.photo?.texture??null;
       uniforms.geoImageSpan.value=visible?this.model.sizeKm*1000:0;
     }
@@ -1036,7 +1044,8 @@ export class TerrainRenderer {
     this.infrastructureGroup?.traverse(object=>{
       if(object.userData.diagnosticOverlay)object.visible=this.viewMode!=="landscape";
     });
-    if (this.rivers) this.rivers.visible = this.params?.water3DEnabled !== false;
+    if (this.rivers) this.rivers.visible = !this.riverPreviewStale && this.params?.water3DEnabled !== false;
+    this.syncRiverInk();
     this.subsurfaceGroup.visible = this.shouldShowSubsurface3D();
     this.terrainDetailGroup.visible = this.shouldShowTerrainDetails3D();
     this.windGroup.visible = this.shouldShowWind3D();
@@ -1342,6 +1351,7 @@ export class TerrainRenderer {
   dispose() {
     if (this.disposed) return;
     this.photo?.texture.dispose();
+    this.riverInk?.dispose();
     this.disposed = true;
     this.organismInspector?.dispose();
     this.cancelDeferredDetailBuild();
@@ -1728,6 +1738,30 @@ export class TerrainRenderer {
     if (typeof globalThis !== "undefined") globalThis.__geoLabSubsurface3DStats = this.subsurface3DStats;
   }
 
+  syncRiverInk(){
+    const enabled=this.riverInk && this.params?.riverOverview!==false && this.rivers?.visible;
+    for(const tile of this.terrainTiles||[]){
+      const uniforms=tile.mesh.material.userData.terrainSurface?.uniforms;
+      if(!uniforms?.geoRiverInk)continue;
+      uniforms.geoRiverInk.value=this.riverInk||null;
+      uniforms.geoRiverSpan.value=enabled?this.model.sizeKm*1000:0;
+      uniforms.geoHeadAudit.value=this.params?.riverHeadAudit?1:0;
+    }
+  }
+
+  focusMainRiver(){
+    const site=this.mainRiverSite;
+    if(!site)return;
+    const distance=Math.max(.024,site.width*5);
+    const y=site.y*(Number(this.params.verticalScale)||1)/1000;
+    this.controls.minDistance=.0005;
+    this.camera.near=Math.max(.00001,distance*.0005);
+    this.controls.target.set(site.x,y,site.z);
+    this.camera.position.set(site.x+distance*.35,y+distance*.86,site.z+distance*.54);
+    this.camera.updateProjectionMatrix();
+    this.controls.update();
+  }
+
   buildRivers() {
     if (this.rivers) {
       this.scene.remove(this.rivers);
@@ -1736,7 +1770,34 @@ export class TerrainRenderer {
     }
     const model = this.model;
     const params = this.params;
-    const geometry = buildRiverGeometry(model,params);
+    this.riverInk?.dispose();
+    this.mainRiverSite=null;
+    this.riverPreviewStale=false;
+    const canvas=document.createElement("canvas");
+    canvas.width=canvas.height=2048;
+    const ctx=canvas.getContext("2d");
+    ctx.lineJoin=ctx.lineCap="round";
+    const px=canvas.width/model.sizeKm;
+    const geometry = buildRiverGeometry(model,params,(edge,rows,positions,columns,a,b,coastal,rising,filled)=>{
+      // Alpha stores stream coverage; red and green tag two types of head warning.
+      ctx.strokeStyle=filled?"#f00":rising?"#0f0":"#000";
+      const width=(a.width+b.width)*.5;
+      ctx.lineWidth=Math.max(width*px,.55+.74*Math.sqrt(width*1000));
+      ctx.beginPath();
+      for(const row of rows){
+        const i=(row+Math.floor(columns/2))*3;
+        ctx.lineTo(positions[i]*px+1024,positions[i+2]*px+1024);
+      }
+      ctx.stroke();
+      if(!coastal && width>(this.mainRiverSite?.width||0)){
+        const i=(rows[Math.floor(rows.length/2)]+Math.floor(columns/2))*3;
+        const x=positions[i],z=positions[i+2];
+        this.mainRiverSite={x,z,y:sampleTerrainHeight(model,x,z),width};
+      }
+    });
+    this.riverInk=geometry.index.count?new THREE.CanvasTexture(canvas):null;
+    const focus=document.getElementById("focusMainRiver");
+    if(focus)focus.disabled=!this.mainRiverSite;
     this.river3DStats = { ...geometry.userData.riverNetwork, representation: geometry.userData.representation };
     globalThis.__geoLabRiver3DStats = this.river3DStats;
     const material = createRiverMaterial();

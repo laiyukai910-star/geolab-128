@@ -1,9 +1,10 @@
 import * as THREE from "three";
 import { sampleTerrainHeight } from "./terrainVolume.js";
 import { buildRiverNetwork } from "./riverNetwork.js";
+import { fitRiverTriangles } from "./riverContact.js";
 import { detailAt, RIVER_COLUMN_LADDER, RIVER_SUBDIVISION_LADDER } from "./assetDetail.js";
 
-export function buildRiverGeometry(model,params) {
+export function buildRiverGeometry(model,params,onReach=null) {
   const network=buildRiverNetwork(model),positions=[],colors=[],indices=[],flow=[],directions=[],metrics=[],coverage=[];
   const sea=Number(params.seaLevel)||0,vertical=Number(params.verticalScale)||1;
   const quality=params.renderDetailQuality;
@@ -38,18 +39,28 @@ export function buildRiverGeometry(model,params) {
     for(let a=0;a<arms.length;a++)for(let b=a+1;b<arms.length;b++)angle=Math.min(angle,arms[a].angleTo(arms[b]));
     junctions.set(node.id,{radius,widthLimit:1.8*radius*Math.tan(Math.max(0.01,angle)*0.5),rows:[]});
   }
-  let bankClippedSections=0,terrainConflictSections=0,straightenedEdges=0;
+  const contacts=[],sediment=[];
+  function bedSignal(p) {
+    const x=Math.round((p.x/model.sizeKm+.5)*(model.n-1));
+    const y=Math.round((p.z/model.sizeKm+.5)*(model.n-1));
+    const i=y*model.n+x;
+    return [Math.min(1,hydraulic(model.hydraulics?.sedimentTransportIndex,i,0)/3),
+      Math.min(1,hydraulic(model.hydraulics?.depositionRisk,i,0))];
+  }
+  let bankClippedSections=0,terrainConflictSections=0,straightenedEdges=0,groundedSections=0,confinedSections=0;
   function row(p,tangent,width,depth,speed,distance,level,opacity=1){
     const start=positions.length/3,normal=new THREE.Vector3(-tangent.z,0,tangent.x);
     const stage=Math.max(sea,level),centerBed=sampleTerrainHeight(model,p.x,p.z);
     if(centerBed!==null && centerBed>stage+0.02)terrainConflictSections++;
     // Stop at the first dry bank, not a farther low spot across a levee or ridge.
+    let dryBanks=0;
     const bank=sign=>{
       let wet=0;
       for(let step=1;step<=8;step++) {
         const offset=width*0.5*step/8;
         const height=sampleTerrainHeight(model,p.x+normal.x*offset*sign,p.z+normal.z*offset*sign);
         if(height===null || height>stage) {
+          if(height!==null)dryBanks++;
           let dry=offset;
           for(let iteration=0;iteration<10;iteration++) {
             const mid=(wet+dry)/2,h=sampleTerrainHeight(model,p.x+normal.x*mid*sign,p.z+normal.z*mid*sign);
@@ -62,13 +73,19 @@ export function buildRiverGeometry(model,params) {
       return wet;
     };
     const left=bank(-1),right=bank(1);
+    const signal=bedSignal(p);
+    const confined=dryBanks===2 && centerBed!==null && stage-centerBed<=depth+.02 && stage>sea;
+    if(confined)confinedSections++;else groundedSections++;
     if(left+right<width*0.999)bankClippedSections++;
     for(let k=0;k<columns;k++){
       const side=Math.sin((k/(columns-1)-0.5)*Math.PI),color=centerColor.clone().lerp(edgeColor,Math.abs(side));
       const offset=side*(side<0?left:right);
       const x=p.x+normal.x*offset,z=p.z+normal.z*offset,bed=sampleTerrainHeight(model,x,z);
       positions.push(x,(stage+0.02)*vertical/1000,z);
-      colors.push(color.r,color.g,color.b);flow.push(side,bed===null?depth:Math.max(0,stage-bed),speed);directions.push(tangent.x,tangent.z);metrics.push(distance,width*500);coverage.push(opacity);
+      const optical=bed===null?depth:Math.max(0,stage-bed);
+      contacts.push(confined?0:1);
+      sediment.push(signal[0],signal[1]);
+      colors.push(color.r,color.g,color.b);flow.push(side,confined?optical:Math.min(depth,optical),speed);directions.push(tangent.x,tangent.z);metrics.push(distance,width*500);coverage.push(opacity);
     }
     return start;
   }
@@ -76,9 +93,11 @@ export function buildRiverGeometry(model,params) {
     const s=states.get(id),junction=junctions.get(id);
     if(!junction)return s;
     const arm=states.get(other).p.clone().sub(s.p).normalize();
+    // A tributary does not carry the combined downstream flow before the merge.
+    const approach=outgoing?s.width:Math.min(s.width,states.get(other).width);
     return {...s,p:s.p.clone().addScaledVector(arm,junction.radius),tangent:arm.multiplyScalar(outgoing?1:-1),
       level:THREE.MathUtils.lerp(s.level,states.get(other).level,junction.radius/s.p.distanceTo(states.get(other).p)),
-      width:Math.min(s.width,junction.widthLimit),distance:s.distance+(outgoing?1:-1)*junction.radius*1000};
+      width:Math.min(approach,junction.widthLimit),distance:s.distance+(outgoing?1:-1)*junction.radius*1000};
   }
   function nodeRow(id,s,other){
     const key=junctions.has(id)?`${id}:${other}`:id;
@@ -89,6 +108,7 @@ export function buildRiverGeometry(model,params) {
     return nodeRows.get(key);
   }
   let dryEdges=0,submergedEdges=0,omittedCurves=0,risingHeadEdges=0,risingWaterSurfaceEdges=0,terrainBlockedEdges=0,coastalEdges=0;
+  let filledHeadEdges=0;
   for(const edge of network.edges){
     const a=endpoint(edge.from,edge.to,true),b=endpoint(edge.to,edge.from,false);
     const coastal=model.height[edge.from]>sea&&model.height[edge.to]<=sea;
@@ -97,7 +117,11 @@ export function buildRiverGeometry(model,params) {
     const waterA=Math.max(sea,model.height[edge.from]+a.depth),waterB=Math.max(sea,model.height[edge.to]+b.depth);
     if(waterB>waterA+0.01)risingWaterSurfaceEdges++;
     // With alpha=1, total head includes velocity head: a rising stage alone is not an energy violation.
-    if(!coastal&&waterB+b.speed*b.speed/(2*9.80665)>waterA+a.speed*a.speed/(2*9.80665)+0.01)risingHeadEdges++;
+    const rising=!coastal&&waterB+b.speed*b.speed/(2*9.80665)>waterA+a.speed*a.speed/(2*9.80665)+0.01;
+    const filled=rising && (model.filledHeight?.[edge.from]>model.height[edge.from]+.01 ||
+      model.filledHeight?.[edge.to]>model.height[edge.to]+.01);
+    if(rising)risingHeadEdges++;
+    if(filled)filledHeadEdges++;
     const direction=b.p.clone().sub(a.p).normalize(),distance=a.p.distanceTo(b.p);
     const ta=a.tangent.dot(direction)>0.15?a.tangent:direction,tb=b.tangent.dot(direction)>0.15?b.tangent:direction;
     const curve=new THREE.CubicBezierCurve3(a.p,a.p.clone().addScaledVector(ta,distance/3),b.p.clone().addScaledVector(tb,-distance/3),b.p);
@@ -154,6 +178,7 @@ export function buildRiverGeometry(model,params) {
     for(const s of samples)rows.push(row(s.p,s.direction,THREE.MathUtils.lerp(a.width,b.width,s.t),
       THREE.MathUtils.lerp(a.depth,b.depth,s.t),THREE.MathUtils.lerp(a.speed,b.speed,s.t),THREE.MathUtils.lerp(a.distance,b.distance,s.t),s.level,s.opacity));
     rows.push(nodeRow(edge.to,b,edge.from));
+    if(onReach)onReach(edge,rows,positions,columns,a,b,coastal,rising,filled);
     for(let j=0;j<rows.length-1;j++)for(let k=0;k<columns-1;k++){
       const x=rows[j]+k,y=rows[j+1]+k;indices.push(x,x+1,y,y,x+1,y+1);
     }
@@ -164,6 +189,8 @@ export function buildRiverGeometry(model,params) {
   for(const [id,junction] of junctions){
     if(junction.rows.length<2)continue;
     const s=states.get(id),center=positions.length/3;
+    contacts.push(1);
+    sediment.push(...bedSignal(s.p));
     positions.push(s.p.x,(Math.max(sea,model.height[id]+s.depth)+0.02)*vertical/1000,s.p.z);
     colors.push(centerColor.r,centerColor.g,centerColor.b);flow.push(0,s.depth,s.speed);directions.push(s.tangent.x,s.tangent.z);metrics.push(s.distance,s.width*500);
     coverage.push(model.height[id]<=sea?0:1);
@@ -173,9 +200,13 @@ export function buildRiverGeometry(model,params) {
     junctionPatches++;
   }
   const geometry=new THREE.BufferGeometry();
-  for(const [name,array,size] of [["position",positions,3],["color",colors,3],["riverData",flow,3],["riverDirection",directions,2],["riverMetric",metrics,2],["riverCoverage",coverage,1]])geometry.setAttribute(name,new THREE.Float32BufferAttribute(array,size));
-  geometry.setIndex(indices);geometry.computeVertexNormals();geometry.computeBoundingSphere();
+  const attributes=[["position",positions,3],["color",colors,3],["riverData",flow,3],["riverDirection",directions,2],["riverMetric",metrics,2],["riverCoverage",coverage,1]];
+  attributes.push(["riverSediment",sediment,2]);
+  const fit=fitRiverTriangles(model,attributes,indices,contacts,vertical,sea);
+  for(const [name,array,size] of attributes)geometry.setAttribute(name,new THREE.Float32BufferAttribute(array,size));
+  geometry.setIndex(fit.indices);geometry.computeVertexNormals();geometry.computeBoundingSphere();
   geometry.userData.representation="Connected hydraulic display sections, not surveyed bathymetry or a backwater solution";
-  geometry.userData.riverNetwork={...network.diagnostics,nodes:network.nodes.size,edges:network.edges.length,sharedSections:nodeRows.size,junctionPatches,columns,dryEdges,submergedEdges,omittedCurves,risingHeadEdges,risingWaterSurfaceEdges,bankClippedSections,terrainConflictSections,straightenedEdges,terrainBlockedEdges,coastalEdges};
+  geometry.userData.riverNetwork={...network.diagnostics,nodes:network.nodes.size,edges:network.edges.length,sharedSections:nodeRows.size,junctionPatches,columns,dryEdges,submergedEdges,omittedCurves,risingHeadEdges,risingWaterSurfaceEdges,bankClippedSections,terrainConflictSections,straightenedEdges,terrainBlockedEdges,coastalEdges,
+    filledHeadEdges,groundedSections,confinedSections,insertedVertices:fit.insertedVertices,largestCorrectionM:fit.largestCorrectionM};
   return geometry;
 }

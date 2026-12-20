@@ -2,6 +2,9 @@ const STORAGE_KEY = "geolab.locale";
 const DEFAULT_LOCALE = "en";
 
 const EXACT = Object.freeze({
+  "河道流量倍率":"Channel flow / mean flow",
+  "远景河网标绘":"Overview rivers","定位主河道":"Focus main river",
+  "远景标出逆能坡河段":"Highlight rising head in overview",
   "水体光衰减 Kd (1/m)":"Light attenuation Kd (1/m)","海水盐度 (PSU)":"Sea salinity (PSU)",
   "地图取图":"Fetch relief","取消取图":"Cancel","导入地形":"Apply terrain","保存 DEM":"Save DEM",
   "拖框放大":"Drag to zoom","连续地形与地下探针":"Surface and subsurface probe",

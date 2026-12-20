@@ -50,9 +50,11 @@ results are not site-specific forecasts.
   and without crossing the date line. Resampling to a finer simulation grid adds no observations.
 - **Weather:** Set temperature, precipitation, humidity and wind, or import meteorological data.
   View temperature, rainfall, wind, evapotranspiration and water-balance layers.
-- **Rivers:** Change the channel threshold and hydrological settings. Inspect flow accumulation,
-  watersheds, runoff, discharge, erosion and deposition. Soil data, bathymetry and flow lines can
-  be imported.
+- **Rivers:** Compare D8, D-infinity and multiple-flow routing. Adjust the contributing area
+  threshold or channel flow multiplier. Inspect discharge, estimated width, depth, velocity,
+  erosion and deposition. In Hydrology, choose **Focus main river** for a close view, or
+  **Highlight rising head in overview** to find reaches that need checking.
+  [How river widths and water levels are estimated](docs/v1-readiness/RIVER_RECONSTRUCTION.md).
 - **Underground:** Import lithology and groundwater-depth data. Inspect strata, geological
   sections, aquifer indicators, stress and confidence. The cave view is illustrative geometry;
   it does not solve cave flow.

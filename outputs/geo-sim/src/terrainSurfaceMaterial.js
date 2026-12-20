@@ -12,6 +12,9 @@ uniform float geoSeaLevel;
 uniform float geoKd;
 uniform sampler2D geoImage;
 uniform float geoImageSpan;
+uniform sampler2D geoRiverInk;
+uniform float geoRiverSpan;
+uniform float geoHeadAudit;
 uniform float geoSeaTime;
 varying float geoMarine;
 uniform float geoPlayaFloorM;
@@ -362,6 +365,22 @@ if (geoSurfaceEnabled > 0.5 && geoImageSpan > 0.0) {
   diffuseColor.rgb *= 1.0 - dampPores * 0.09;
   geoRoughness = clamp(geoRoughness + mix(0.94, 0.79, rock) + (grain - 0.5) * 0.1 - wet * 0.27
     - mineralSpark * 0.12 - dampPores * 0.06, 0.42, 0.99);
+  if(geoRiverSpan>0.0){
+    vec2 mapUv=vec2(p.x,-p.z)/geoRiverSpan+.5;
+    vec4 ink=texture2D(geoRiverInk,mapUv);
+    float pixels=footprint*2048.0/geoRiverSpan;
+    float fade=smoothstep(.10,.68,pixels);
+    float water=clamp(ink.a*(1.0+.35*min(pixels,3.0)),0.0,1.0)*fade;
+    vec3 riverColor=vec3(.041,.29,.36);
+    if(geoHeadAudit>.5){
+      vec3 warning=ink.r>ink.g?vec3(1.,.33,.02):vec3(.98,.04,.38);
+      float strength=smoothstep(.01,.32,ink.r+ink.g);
+      riverColor=mix(riverColor,warning,strength);
+      water=max(water,strength*fade);
+    }
+    diffuseColor.rgb=mix(diffuseColor.rgb,riverColor,water*.9);
+    geoRoughness=mix(geoRoughness,.44,water);
+  }
 } else if (geoSurfaceEnabled > 0.5) {
   float sediment = geoFilteredNoise(p, 0.18, footprint);
   float sand = geoFilteredNoise(p + 191.0, 0.032, max(footprint,.010));
@@ -395,6 +414,9 @@ export function createTerrainSurfaceMaterial() {
     geoKd: { value: .1 },
     geoImage: { value: null },
     geoImageSpan: { value: 0 },
+    geoRiverInk: { value: null },
+    geoRiverSpan: { value: 0 },
+    geoHeadAudit: { value: 0 },
     geoSeaTime: { value: 0 },
     geoPlayaFloorM: { value: -2000 },
     geoVerticalScale: { value: 1 },

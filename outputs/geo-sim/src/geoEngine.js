@@ -4,6 +4,7 @@ import { nodeAreaFactor } from "./continuousGrid.js";
 import { naturalTerrainColor } from "./terrainAppearance.js";
 import { SUBSURFACE_LITHOLOGY as LITHOLOGY_REFERENCE } from "./lithologyTable.js";
 import { solveRectangularNormalDepth } from "./channelHydraulics.js";
+import { valleyConfinement, widthEstimate } from "./channelForm.js";
 import { computeHazardQuantities } from "./hazardQuantities.js";
 import {
   buildEcologicalIntegrityReport,
@@ -1786,6 +1787,7 @@ export function createDefaultParams() {
     permeability: 0.28,
     flowRouting: "dinf",
     riverThreshold: 72,
+    channelFlowFactor: 2.35,
     erosionStrength: 0.62,
     verticalScale: 1.55,
     microRelief: 18,
@@ -1978,14 +1980,14 @@ const UNCERTAINTY_VARIANTS = [
     label: "Denser stream extraction",
     description: "Lower contributing-area threshold creates a denser modeled channel network.",
     perturbations: { riverThresholdMultiplier: 0.7 },
-    apply: (params) => ({ ...params, riverThreshold: clamp(firstFinite(params.riverThreshold, 72) * 0.7, 1, 600) })
+    apply: (params) => ({ ...params, riverThreshold: clamp(firstFinite(params.riverThreshold, 72) * 0.7, .01, 600) })
   },
   {
     id: "sparse_channels",
     label: "Sparser stream extraction",
     description: "Higher contributing-area threshold creates a sparser modeled channel network.",
     perturbations: { riverThresholdMultiplier: 1.35 },
-    apply: (params) => ({ ...params, riverThreshold: clamp(firstFinite(params.riverThreshold, 72) * 1.35, 1, 600) })
+    apply: (params) => ({ ...params, riverThreshold: clamp(firstFinite(params.riverThreshold, 72) * 1.35, .01, 600) })
   },
   {
     id: "weak_vegetation",
@@ -2146,6 +2148,9 @@ export function buildModel(params) {
 
 export function runModel(model, params) {
   const start = performance.now();
+  // A full rerun replaces the routing graph. Never audit it against a previous CSR.
+  delete model.rustFlowTargets;
+  delete model.rustAuthoritative;
   const previousWildlife = model.wildlife || null;
   const sizeKm = Number(model.sizeKm) || resolveMapSizeKm(params);
   model.sizeKm = sizeKm;
@@ -17885,6 +17890,8 @@ function rebuildRiverNetworkFromCurrentFlow(model, params) {
 }
 
 function computeHydraulicDiagnostics(model, params) {
+  const factor=Number(params.channelFlowFactor??2.35);
+  const channelFlowFactor=Number.isFinite(factor)?clamp(factor,.05,10):2.35;
   const len = model.height.length;
   const cellM = model.cellSizeKm * 1000;
   const seaLevel = Number(params.seaLevel);
@@ -17902,7 +17909,9 @@ function computeHydraulicDiagnostics(model, params) {
   const channelMask = new Uint8Array(len);
   const normalDepthDiagnostics = {method:"finite-width-rectangular-manning",solvedCells:0,dryCells:0,depthLimitedCells:0,
     regularizedSlopeCells:0,supercriticalCells:0,maximumRelativeResidual:0,
-    assumptions:"Uniform flow; estimated width, roughness and 2.35x mean discharge. Not a backwater or flood-wave solver."};
+    channelFlowFactor,widthMethod:"mean-discharge power law, local flow multiplier, valley and bank controls",
+    subgridCells:0,widerThanCell:0,maximumWidthM:0,
+    assumptions:`Uniform flow; estimated width, roughness and ${channelFlowFactor}x mean discharge. Not a backwater or flood-wave solver.`};
 
   for (let i = 0; i < len; i += 1) {
     if (model.height[i] <= seaLevel) continue;
@@ -17935,22 +17944,19 @@ function computeHydraulicDiagnostics(model, params) {
     const meanDischargeM3s = Math.max(0, (model.discharge?.[i] ?? 0) / annualSeconds);
     const localRunoffM3s = Math.max(0, (model.localRunoffAnnualM3?.[i] ?? 0) / annualSeconds);
     const designDischargeM3s = isChannel
-      ? meanDischargeM3s * 2.35
+      ? meanDischargeM3s * channelFlowFactor
       : Math.max(0.000001, localRunoffM3s * 0.42);
 
     let width = cellM;
     if (isChannel) {
-      const orderBoost = Math.max(1, model.streamOrder?.[i] ?? 1);
-      width = clamp(
-        2.7 * Math.pow(designDischargeM3s + 0.02, 0.42) +
-          0.38 * Math.sqrt(Math.max(0.01, model.flowAccumulation?.[i] ?? 0)) +
-          orderBoost * 1.1,
-        Math.min(1.2, cellM * 0.72),
-        cellM * 0.72
-      );
+      width=widthEstimate(meanDischargeM3s,channelFlowFactor,energySlope,
+        valleyConfinement(model,i,receiver),rootCohesion);
+      if(width>0 && width<cellM)normalDepthDiagnostics.subgridCells++;
+      if(width>cellM)normalDepthDiagnostics.widerThanCell++;
+      normalDepthDiagnostics.maximumWidthM=Math.max(normalDepthDiagnostics.maximumWidthM,width);
     }
 
-    const normalDepth = isChannel ? solveRectangularNormalDepth(designDischargeM3s,width,energySlope,manningN) : null;
+    const normalDepth = isChannel ? solveRectangularNormalDepth(designDischargeM3s,Math.max(width,.12),energySlope,manningN) : null;
     const hydraulicDepth = normalDepth?.depthM ?? clamp(
       Math.pow((designDischargeM3s * manningN) / Math.max(0.000001, width * Math.sqrt(energySlope)), 3 / 5),
       0.001,
@@ -23015,6 +23021,7 @@ function uncertaintyParamSnapshot(params) {
     "resolution",
     "flowRouting",
     "riverThreshold",
+    "channelFlowFactor",
     "permeability",
     "humidity",
     "windSpeed",

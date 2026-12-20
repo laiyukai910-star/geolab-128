@@ -80,6 +80,10 @@ async function reconcileRustAuthoritativeLayers(model, params, endpoint) {
     setAuthorityState(model, skippedRustAuthoritativeState(model, "disabled-by-scenario", transportName));
     return model;
   }
+  if (model.flowRouting !== "mfd") {
+    setAuthorityState(model, skippedRustAuthoritativeState(model, "Selected routing differs from Rust MFD", transportName));
+    return model;
+  }
   if (model.terminalBasin) {
     setAuthorityState(model, skippedRustAuthoritativeState(model, "Rust routing does not accept an inland terminal", transportName));
     return model;

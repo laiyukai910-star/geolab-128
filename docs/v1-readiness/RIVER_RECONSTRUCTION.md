@@ -1,5 +1,30 @@
 # River Reconstruction
 
+## Routing and width
+
+The desktop workspace defaults to multiple-flow direction (MFD). Scripts using
+`createDefaultParams()` retain D-infinity for reproducibility. Only MFD can
+use the Rust MFD working layers. Selecting D8 or D-infinity retains that routing
+and its accumulated discharge. A full rerun clears the previous fractional graph.
+The display follows the primary receiver, not every fractional flow path.
+
+The annual volume at each channel node is divided by 31,557,600 seconds to give
+mean flow Q in cubic metres per second. The scenario uses F times Q; F defaults
+to 2.35 and ranges from 0.05 to 10. This does not scale annual precipitation,
+runoff or discharge. For positive flow, estimated width in metres is:
+
+`max(0.12, 4.8 Q^0.5 F^0.26 (1 - 0.40 C) (1 - 0.24 S*) (1 - 0.16 R*))`
+
+- C is g / (g + 0.08), where g is the smaller positive transverse grade
+  to the two adjacent banks. If either side is missing or does not rise, C is zero.
+- S* is the square root of the energy slope divided by 0.08, capped at one
+  after taking the square root. R* is the root cohesion index clipped to [0, 1].
+- Zero mean discharge gives zero width. Grid spacing is not a hydraulic width cap.
+
+The power-law form follows the distinction between downstream and at-station
+[hydraulic geometry](https://pubs.usgs.gov/publication/pp252). The coefficients
+and terrain modifiers are scenario assumptions, not regional calibrations.
+
 ## Hydraulic Computation
 
 Channel normal depth is solved in SI units using the finite rectangular section:
@@ -21,8 +46,7 @@ Important assumptions remain:
 
 - Width is an estimated regional-grid quantity, not a measured cross section.
 - Roughness is estimated from surface properties.
-- The representative channel flow retains the existing 2.35 multiplier on mean
-  discharge. It is not a calibrated design flood or return-period estimate.
+- The flow multiplier is not a calibrated design flood or return-period estimate.
 - The existing energy-slope range of 0.00003 to 0.35 is retained and counted when
   applied. A truly horizontal reach has no positive uniform normal-flow solution.
 - Depths exceeding the numerical search limit are flagged, not called converged.
@@ -46,12 +70,25 @@ each branch has its own mouth, connected by a star-shaped triangulated patch.
 Tests reject edges shared by more than two triangles. Junction display widths may
 narrow to prevent overlapping mouths; these are display dimensions only.
 
-Interior cross sections follow smoothed centerlines and sampled terrain height.
-Water is represented above the supplied terrain with modeled depth; this change
-does not excavate channels, generate surveyed bathymetry or solve water-surface
-profiles. Rising endpoint heads are recorded rather than silently rerouted.
+Cross sections stop at the first dry bank on either side. A horizontal stage
+requires two resolved banks and a centre depth consistent with the local estimate.
+Elsewhere the renderer uses depth for shading and fits the ribbon to the terrain.
+Triangles split at grid lines and the same diagonals used by the terrain mesh.
+The 0.02 m drawing offset prevents coplanar flicker; it is not added to model depth.
+This does not excavate channels, generate bathymetry or solve longitudinal profiles.
+
+Overview lines widen subpixel streams and fade when zooming in. They do not
+change hydraulic widths. The optional head audit compares endpoint values of
+`z + depth + velocity^2 / (2g)` on the original terrain. A downstream increase
+over 0.01 m outside coastal links is flagged. Orange means at least one endpoint
+was raised by more than 0.01 m for depression routing; pink means other increases.
+The counts include checked links even when terrain blocks drawing. A flag is
+not proof of reverse flow. Inspect the DEM, filled surface and normal-depth
+assumptions before interpreting these locations.
+
 Network coordinates keep animated wave phase continuous at shared vertices.
-Wave animation and opacity are appearance models, not measured optical properties.
+Flow speed and local Froude number influence broken water. Sediment transport
+and deposition indices tint gravel and water; they are not measured concentrations.
 
 ## Surface Detail
 
@@ -62,6 +99,9 @@ rockfall runout or actual deposited sediment thickness.
 
 ## Verification
 
+- `outputs/geo-sim/tests/riverContact.test.mjs`: interior triangle clearance over a
+  V-shaped depression at three vertical scales, head flags, changing flow, mass
+  continuity and switching routing methods.
 - `outputs/geo-sim/tests/riverReconstruction.test.mjs`: numerical, graph, mesh,
   model integration and data-isolation checks.
 - `outputs/geo-sim/tests/fixtures/river-reconstruction.html`: synthetic junction

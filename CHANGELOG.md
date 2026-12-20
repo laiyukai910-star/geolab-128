@@ -4,6 +4,8 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- **River contact:** Water triangles now split at terrain edges and diagonals. Unresolved channels follow the ground, confined sections meet the first dry banks, and tributaries keep their own width up to the junction. Flow, sediment transport and deposition affect riffles and gravel margins.
+- **Hydrology:** Choose D8, D-infinity or MFD without a background MFD calculation overwriting the other two. Change the channel flow multiplier to recompute width, normal depth, velocity and shear independently of the annual runoff budget. Focus the main river or highlight rising total head in the overview.
 - **Workspace:** Satellite map, facilities, wildlife releases, run, layers and camera controls are accessible from the main view. Search tools with Ctrl+K. Long drawers have shortcuts and retain their scroll position.
 - **Real imagery:** Geocode a place or use coordinates from a Google Maps link. Import a matching DEM and switch between satellite or aerial photography and simulated terrain. The imagery stays out of analysis layers and model-worker transfers.
 - **Rendering:** Reduce drawing resolution during camera interaction, restore it when stationary, pause the background scene in the map picker and skip hidden analysis rasters. Large rasters paint in cancellable strips. Surface and immersion can reuse the same terrain volume.

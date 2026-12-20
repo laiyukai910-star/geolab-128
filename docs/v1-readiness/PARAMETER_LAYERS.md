@@ -69,5 +69,5 @@ between two very large values.
 
 These are modelled quantities. A flood depth is the screening model's depth on its own surface, not a
 surveyed flood extent; a factor of safety is a limit-equilibrium screen, and a high value means the
-screen found no driver rather than that the slope is safe; channel width is bounded for the regional
-display grid and is not surveyed channel geometry. Each entry says so in its own note.
+screen found no driver rather than that the slope is safe; channel width is a hydraulic geometry
+estimate, not a survey or the stroke width of the overview map. Each entry says so in its own note.
