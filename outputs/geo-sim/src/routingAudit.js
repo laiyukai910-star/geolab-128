@@ -3,7 +3,7 @@ const AREA_ABSOLUTE_TOLERANCE_KM2 = 1e-7;
 const AREA_RELATIVE_TOLERANCE = 2e-6;
 
 // Mirrors the active solver's routing representation, not a second terrain model.
-function routesAt(model, index, authoritative) {
+export function routesAt(model, index, authoritative) {
   if (authoritative) {
     const t = model.rustFlowTargets, start = t?.offsets?.[index], end = t?.offsets?.[index + 1];
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end < start

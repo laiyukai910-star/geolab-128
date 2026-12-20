@@ -1,4 +1,5 @@
 import * as icons from "../vendor/maps/icons.js";
+import {scenicWindow} from "./scenicRegions.js";
 
 const $ = id => document.getElementById(id);
 const local = pair => pair.split("|")[globalThis.__geoLabLocale?.locale === "zh-CN" ? 0 : 1];
@@ -134,14 +135,19 @@ export function setupWorkspace({renderer,apply,canApply}) {
     }
   });
   let picker;
-  $("openImagery").onclick=async()=>{
-    $("openImagery").disabled=true;
+  const syncSite=()=>{$("scenicCapture").disabled=!scenicWindow($("scenicPreset").value);};
+  $("scenicPreset").addEventListener("change",syncSite);
+  syncSite();
+  $("openImagery").onclick=()=>openPicker(null);
+  $("scenicCapture").onclick=()=>openPicker(scenicWindow($("scenicPreset").value));
+  async function openPicker(region){
+    $("openImagery").disabled=$("scenicCapture").disabled=true;
     try {
       picker ??= (await import("./satellitePicker.js")).createPicker({apply,canApply,renderer,local});
-      picker.open();
+      picker.open(region);
     } catch(e){$("status").textContent=e.message;}
-    finally{$("openImagery").disabled=false;}
-  };
+    finally{$("openImagery").disabled=false;syncSite();}
+  }
   function language(){
     for(const el of document.querySelectorAll("[data-label]"))el.textContent=local(el.dataset.label);
     for(const el of document.querySelectorAll("[data-hint]")){

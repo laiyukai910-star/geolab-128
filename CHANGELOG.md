@@ -4,6 +4,9 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- **Overview:** Six groups replace the horizontally scrolling status strip. Expand the full measurements or collapse the panel for more scene space. Rock sections show bedding packages, lenses and joints. The sky follows the wind and humidity settings.
+- **Bed evolution:** Hydrology now includes a four-pass experiment with sediment routing, incision, deposition, resolved bend exchange, slope transfers, a change map and CSV export. The volume ledger tracks material crossing the boundary and changes smaller than the elevation grid can store.
+- **Scenic sites:** Choose a suggested map window for any of the 22 sites and import elevation with optional imagery, or generate an offline interpretation. Revised joint spacing, landform outlines, valley profiles, dune variation and regional coastlines. Dry-region channel extraction now checks upstream water supply.
 - **River contact:** Water triangles now split at terrain edges and diagonals. Unresolved channels follow the ground, confined sections meet the first dry banks, and tributaries keep their own width up to the junction. Flow, sediment transport and deposition affect riffles and gravel margins.
 - **Hydrology:** Choose D8, D-infinity or MFD without a background MFD calculation overwriting the other two. Change the channel flow multiplier to recompute width, normal depth, velocity and shear independently of the annual runoff budget. Focus the main river or highlight rising total head in the overview.
 - **Workspace:** Satellite map, facilities, wildlife releases, run, layers and camera controls are accessible from the main view. Search tools with Ctrl+K. Long drawers have shortcuts and retain their scroll position.

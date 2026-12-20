@@ -26,3 +26,15 @@ export function mapStroke(widthM,cellM){
   // Map scale only. A subpixel stream still needs an identifiable line.
   return Math.min(12,Math.max(.45,widthM/cellM,.44+.23*Math.log1p(widthM)));
 }
+
+// Area alone can classify every wind-blown hollow as a river. In dry climates
+// screen for upstream supply, not just local rain (a river can cross a desert).
+export function channelCandidate(model,i,threshold,mask){
+  if(mask?.[i]>0)return true;
+  if(model.flowAccumulation[i]<threshold)return false;
+  const pet=model.surface?.potentialEvapotranspiration?.[i];
+  if(!(pet>0))return true;
+  const aridity=model.precipitation[i]/pet;
+  const minimumMm=100*Math.max(0,Math.min(1,(.2-aridity)/.1));
+  return model.discharge[i]>=minimumMm*threshold*1000;
+}

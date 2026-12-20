@@ -104,7 +104,27 @@ export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacin
         // they ignore the bedding and cut across it.
         float vein=smoothstep(0.84,0.96,rockDetail(vec3(rockCoord.x,rockCoord.z,rockCoord.y*0.12)+53.0,2.6,footprint));
         float iron=smoothstep(0.62,0.88,rockDetail(grainCoord+71.0,7.0,footprint));
-        float rockHeight=mineral*0.005+grain*0.001+micrograin*0.0003+lamina*0.003+vein*0.0012;
+        // Large sediment packages survive at regional scale. Use true depth
+        // for stratification and display coordinates for fracture apertures.
+        vec3 section=vec3(rockCoord.x*.00064,rockCoord.y*.043,rockCoord.z*.00064);
+        float lens=rockNoise(section*.47+11.);
+        section.y+=1.45*(lens-.5);
+        float measure=max(length(dFdx(section)),length(dFdy(section)));
+        float fabric=rockDetail(section,1.,measure);
+        float grit=rockDetail(section+4.,.31,measure);
+        float phase=section.y*4.6+fabric*2.7+grit;
+        float bedEdge=abs(fract(phase/6.2831853)-.5);
+        float seam=(1.-smoothstep(.012,.036+fwidth(phase)*.09,bedEdge))*
+          (1.-smoothstep(.6,2.7,fwidth(phase)));
+        vec3 faults=vec3(grainCoord.x+.28*grainCoord.y,grainCoord.y*.48,grainCoord.z-.18*grainCoord.y);
+        float jointField=rockDetail(faults,540.,footprint)+.09*(weather-.5);
+        float crack=(1.-smoothstep(.003,.012+fwidth(jointField),abs(jointField-.53)))*
+          smoothstep(.30,.62,lens)*(1.-smoothstep(20.,175.,footprint));
+        float oxide=smoothstep(.46,.83,fabric*.7+lens*.3);
+        diffuseColor.rgb*=mix(vec3(.78,.88,1.02),vec3(1.34,1.10,.83),oxide);
+        diffuseColor.rgb*=clamp(.99+.42*(fabric-.5)+.27*(grit-.5)-.31*seam-.37*crack,.36,1.34);
+        float rockHeight=mineral*0.005+grain*0.001+micrograin*0.0003+lamina*0.003+vein*0.0012
+          -.022*crack-.012*seam+.011*grit;
         diffuseColor.rgb *= 0.83+weather*0.20+(bedding-0.5)*0.08+(grain-0.5)*0.14;
         diffuseColor.rgb*=0.98+lamina*0.045+(micrograin-0.5)*0.10;
         diffuseColor.rgb*=1.0-seep*0.17;

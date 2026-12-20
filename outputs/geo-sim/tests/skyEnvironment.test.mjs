@@ -158,7 +158,8 @@ assert.ok(!/dFdx\s*\(\s*cloudPoint/.test(SKY_FRAGMENT_SHADER),'the footprint mus
 assert.ok(/dFdx\s*\(\s*ray\.x\s*\)/.test(SKY_FRAGMENT_SHADER),'the footprint must come from the stable view ray');
 assert.equal((SKY_FRAGMENT_SHADER.match(/skyOctaveWeight\s*\(/g)||[]).length,4,'every cloud octave must carry an explicit filter weight');
 assert.ok(!SKY_FRAGMENT_SHADER.includes('max(ray.y+0.2,0.15)'),'the clamped cloud projection must not return');
-assert.ok(SKY_FRAGMENT_SHADER.includes('skyField(ray,time*0.004,cloudPoint,dome,domeLength,extent,slope)'),'the shader must use the shared cloud field');
+assert.ok(SKY_FRAGMENT_SHADER.includes('skyField(ray,0.0,cloudPoint,dome,domeLength,extent,slope)'),'the sky projection must remain anchored');
+assert.ok(SKY_FRAGMENT_SHADER.includes('cloudPoint+=windDrift*time'),'wind must move clouds after projection');
 assert.ok(SKY_FRAGMENT_SHADER.includes('rayJacobian*(direction-ray.y*dome)/clamp(ray.y+0.22,0.06,2.0)'),'the footprint must confine the dome derivative to the unit sphere');
 assert.ok(SKY_FRAGMENT_SHADER.includes('extent/domeLength*length(domeSpread-radialPart)+slope*length(radialPart)'),'the footprint must split the fold into its angular and radial parts');
 assert.ok(SKY_VERTEX_SHADER.includes('gl_Position = vec4(position.xy, 0.999999, 1.0)'),'the sky must stay a depth-free full-screen background');

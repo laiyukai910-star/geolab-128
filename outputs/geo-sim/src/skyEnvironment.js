@@ -33,17 +33,22 @@ export const SKY_CLOUD_LIBRARY = `float hash(vec2 p) { vec3 q=fract(vec3(p.xyx)*
   }`;
 
 export const SKY_FRAGMENT_SHADER = `varying vec2 skyNdc; uniform float time;
+  uniform vec2 windDrift;
+  uniform float skyHumidity;
   uniform mat4 skyProjectionInverse; uniform mat3 skyRotation;
   ${SKY_CLOUD_LIBRARY}
   void main() {
     vec3 viewRay=(skyProjectionInverse*vec4(skyNdc,1.0,1.0)).xyz;
     vec3 ray=normalize(skyRotation*viewRay);
-    vec3 sky=mix(vec3(0.57,0.73,0.80),vec3(0.035,0.16,0.32),pow(max(ray.y,0.0),0.45));
+    float altitude=smoothstep(-.39,.55,ray.y);
+    vec3 horizon=mix(vec3(.66,.79,.83),vec3(.89,.84,.74),.36);
+    vec3 sky=mix(horizon,vec3(.028,.185,.415),pow(altitude,.69));
     vec3 sun=normalize(vec3(-0.5,0.72,0.42));
     float alignment=max(dot(ray,sun),0.0);
     sky+=vec3(1.0,0.84,0.54)*(pow(alignment,700.0)*1.5+pow(alignment,16.0)*0.12);
     vec2 cloudPoint, dome; float domeLength, extent, slope;
-    skyField(ray,time*0.004,cloudPoint,dome,domeLength,extent,slope);
+    skyField(ray,0.0,cloudPoint,dome,domeLength,extent,slope);
+    cloudPoint+=windDrift*time;
     // d(dome)/d(ray) = (direction - ray.y*dome)/source is the dome's screen-space rate, confined to
     // the unit sphere. It stays finite along the horizon, unlike the projected ray it replaced.
     mat2 rayJacobian=mat2(dFdx(ray.x),dFdx(ray.z),dFdy(ray.x),dFdy(ray.z));
@@ -55,9 +60,25 @@ export const SKY_FRAGMENT_SHADER = `varying vec2 skyNdc; uniform float time;
     float coverage=noise(cloudPoint)*0.54*skyOctaveWeight(footprint,1.0)
       +noise(cloudPoint*2.13+vec2(19.3,7.7))*0.29*skyOctaveWeight(footprint,2.13)
       +noise(cloudPoint*4.31+vec2(3.1,27.4))*0.17*skyOctaveWeight(footprint,4.31);
-    float cover=smoothstep(0.48,0.66,coverage)*smoothstep(0.0,0.22,ray.y);
-    sky=mix(sky,vec3(0.87,0.90,0.89),cover*0.82);
-    sky=mix(vec3(0.27,0.34,0.38),sky,smoothstep(-0.22,0.02,ray.y));
+    vec2 field=cloudPoint*4.5+vec2(32.4,8.6);
+    float filterWidth=max(length(dFdx(ray)),length(dFdy(ray)))*16.;
+    float wisps=noise(field*vec2(1.4,4.2)+windDrift*time*.52);
+    float veil=smoothstep(.48,.86,wisps)*smoothstep(.26,.7,coverage);
+    sky=mix(sky,vec3(.92,.945,.98),veil*.29*smoothstep(-.25,.24,ray.y));
+    float broad=noise(field);
+    float tufts=noise(field*2.43+3.0);
+    float fringe=noise(field*5.41+tufts)*.65+noise(field*10.5)*.35;
+    float cloud=.39*coverage+.35*broad+.16*tufts+
+      .10*mix(fringe,.5,smoothstep(.38,1.8,filterWidth*10.5));
+    float threshold=mix(.61,.36,skyHumidity);
+    float cover=smoothstep(threshold-.06,threshold+.12,cloud);
+    float light=clamp(.54+1.9*(broad-noise(field+sun.xz*.32))+.16*alignment,.0,1.);
+    vec3 cloudTint=mix(vec3(.38,.51,.65),vec3(1.22,1.20,1.12),light);
+    cloudTint+=vec3(.36,.31,.26)*(1.-cover)*(.3+alignment);
+    sky=mix(sky,cloudTint,cover*.91*smoothstep(-.21,.13,ray.y));
+    float haze=exp(-abs(ray.y+.17)*5.);
+    sky=mix(sky,horizon,haze*(.24+.23*skyHumidity));
+    sky=mix(vec3(.14,.225,.28),sky,smoothstep(-.84,-.13,ray.y));
     gl_FragColor=vec4(sky,1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -66,7 +87,8 @@ export const SKY_FRAGMENT_SHADER = `varying vec2 skyNdc; uniform float time;
 export function createSkyMaterial() {
   return new THREE.ShaderMaterial({
     depthWrite: false, depthTest: false,
-    uniforms: { time: { value: 0 }, skyProjectionInverse: { value: new THREE.Matrix4() }, skyRotation: { value: new THREE.Matrix3() } },
+    uniforms: { time: { value: 0 }, skyHumidity:{value:.55},windDrift:{value:new THREE.Vector2(.004,0)},
+      skyProjectionInverse: { value: new THREE.Matrix4() }, skyRotation: { value: new THREE.Matrix3() } },
     vertexShader: SKY_VERTEX_SHADER,
     fragmentShader: SKY_FRAGMENT_SHADER
   });

@@ -4,7 +4,8 @@ import { nodeAreaFactor } from "./continuousGrid.js";
 import { naturalTerrainColor } from "./terrainAppearance.js";
 import { SUBSURFACE_LITHOLOGY as LITHOLOGY_REFERENCE } from "./lithologyTable.js";
 import { solveRectangularNormalDepth } from "./channelHydraulics.js";
-import { valleyConfinement, widthEstimate } from "./channelForm.js";
+import { channelCandidate, valleyConfinement, widthEstimate } from "./channelForm.js";
+import { bedLedger, evolveBed } from "./bedEvolution.js";
 import { computeHazardQuantities } from "./hazardQuantities.js";
 import {
   buildEcologicalIntegrityReport,
@@ -2146,7 +2147,7 @@ export function buildModel(params) {
   return model;
 }
 
-export function runModel(model, params) {
+export function runModel(model, params, hydraulicPass = false) {
   const start = performance.now();
   // A full rerun replaces the routing graph. Never audit it against a previous CSR.
   delete model.rustFlowTargets;
@@ -2206,6 +2207,7 @@ export function runModel(model, params) {
   model.dInfinityAngleDeg = flow.dInfinityAngleDeg;
   computeAccumulation(model, params);
   model.hydraulics = computeHydraulicDiagnostics(model, params);
+  if(hydraulicPass)return model;
   model.wetnessIndex = computeWetnessIndex(model);
   model.subsurface = computeSubsurfaceVolume(model, params);
   model.hazards = computeTimeHazards(model, params);
@@ -2250,6 +2252,7 @@ export function refreshModelAfterKernelIntegration(model, params = {}) {
   model.stats.landscapeNetwork = model.landscapeNetwork.summary;
   model.stats.wildlife = model.wildlife.summary;
   model.stats.rustAuthoritative = model.rustAuthoritative || null;
+  if(model.bedEvolution)model.stats.bedEvolution=model.bedEvolution;
   model.kernelDerivedRuntimeMs = performance.now() - start;
   model.runtimeMs = (Number(model.runtimeMs) || 0) + model.kernelDerivedRuntimeMs;
   model.fullRuntimeMs = model.runtimeMs;
@@ -2299,51 +2302,15 @@ export function updateTemporalModel(model, params = {}) {
 }
 
 export function erodeModel(model, params, passes = 4) {
-  const n = model.n;
-  const height = model.height;
-  const next = new Float32Array(height.length);
-  const erosionGain = 0.00034 * Number(params.erosionStrength);
-  const talus = 0.11;
-
-  for (let pass = 0; pass < passes; pass += 1) {
-    runModel(model, params);
-    next.set(height);
-
-    const order = model.sortedByHeight;
-    for (const i of order) {
-      if (height[i] <= params.seaLevel) continue;
-      const receiver = model.receiver[i];
-      if (receiver < 0) continue;
-      const drop = Math.max(0, model.filledHeight[i] - model.filledHeight[receiver]);
-      const slope = drop / Math.max(1, model.receiverDistance[i] * model.cellSizeKm * 1000);
-      const discharge = Math.log1p(model.discharge[i] / 1_000_000);
-      const rootResistance = clamp(model.surface?.rootCohesion?.[i] ?? 0, 0, 1);
-      const incision = erosionGain * discharge * Math.sqrt(Math.max(0, slope)) * 1000 * (1 - rootResistance * 0.42);
-      const deposit = incision * (slope < 0.035 ? 0.45 : 0.16);
-      next[i] -= incision;
-      next[receiver] += deposit;
-    }
-
-    for (let y = 1; y < n - 1; y += 1) {
-      for (let x = 1; x < n - 1; x += 1) {
-        const i = y * n + x;
-        if (next[i] <= params.seaLevel) continue;
-        let transfer = 0;
-        for (const nb of D8) {
-          const ni = (y + nb.dy) * n + x + nb.dx;
-          const drop = next[i] - next[ni];
-          if (drop > talus * nb.distance * model.cellSizeKm * 1000) {
-            const rootResistance = clamp(model.surface?.rootCohesion?.[i] ?? 0, 0, 1);
-            transfer += (drop - talus * nb.distance * model.cellSizeKm * 1000) * 0.018 * (1 - rootResistance * 0.34);
-          }
-        }
-        next[i] -= transfer;
-        height[i] = Math.max(0, next[i]);
-      }
-    }
+  const ledger=bedLedger();
+  delete model.bedNetM3;
+  for(let pass=0;pass<passes;pass++){
+    runModel(model,params,true);
+    evolveBed(model,params,ledger);
   }
-
-  runModel(model, params);
+  runModel(model,params);
+  model.bedEvolution=ledger;
+  model.stats.bedEvolution=ledger;
   return model;
 }
 
@@ -7766,6 +7733,32 @@ function createHeightField(n, params) {
   return height;
 }
 
+// Displace a connected formation, not its samples independently. Taper only at
+// frame boundaries so adjacent cliffs and their valleys keep the same contact.
+function structuralOffset(u,v,seed,n) {
+  const a=.82*u-.57*v,b=.57*u+.82*v;
+  const coarse=valueNoise(a*3.6+11,b*3.6-4,seed)-.5;
+  const fold=valueNoise(a*10.4,b*7.1,seed+29)-.5;
+  const joints=(valueNoise(u*27,v*23,seed+71)-.5)*smoothstep(44,112,n);
+  return (.115*coarse+.046*fold+.013*joints)*smoothstep(0,.13,Math.min(u,1-u));
+}
+
+// Distance to two irregular fracture families. Nearest and second-nearest
+// sites define the joint boundaries, rather than a rectangular peak lattice.
+function rockCells(x,y,seed){
+  let first=Infinity,second=Infinity,hardness=0;
+  const col=Math.floor(x),row=Math.floor(y);
+  for(let j=row-1;j<=row+1;j++)for(let i=col-1;i<=col+1;i++){
+    const dx=x-i-.07-.86*hash01(i,j,seed),dy=y-j-.07-.86*hash01(i,j,seed+1);
+    const d=dx*dx+dy*dy;
+    if(d<first){
+      second=first;first=d;hardness=hash01(i,j,seed+17);
+    }else if(d<second)second=d;
+  }
+  const joint=Math.sqrt(second)-Math.sqrt(first);
+  return {joint,core:smoothstep(.1,.54,joint)*smoothstep(.2,.64,hardness)};
+}
+
 function generateTerrain(n, params) {
   const height = new Float32Array(n * n);
   const seed = (Number(params.seed) || 1) +
@@ -7778,9 +7771,15 @@ function generateTerrain(n, params) {
     // geomorphology delta are both skipped: adding a delta here would shape the landform twice.
     const sizeKm = Number(params.mapSizeKm);
     const prepared = landform.prepare ? landform.prepare(seed, sizeKm, landform.config) : null;
+    const distortion={canyonProfile:.5,glacialTrough:.72,volcanicCone:.55,
+      dissectedPlateau:.75,linearDuneField:.32,evaporiteBasin:1,marineTrough:.68}[landform.id];
     for (let y = 0; y < n; y += 1) {
       for (let x = 0; x < n; x += 1) {
-        height[y * n + x] = landform.height(x / (n - 1), y / (n - 1), seed, relief, sizeKm, prepared);
+        const u=x/(n-1),v=y/(n-1);
+        const scale=landform.id==="volcanicCone"?distortion*smoothstep(.045,.22,Math.hypot(u-.5,v-.5)):distortion;
+        const px=u+scale*structuralOffset(u,v,seed+5001,n);
+        const py=v+scale*structuralOffset(v,u,seed+5039,n);
+        height[y*n+x]=landform.height(px,py,seed,relief,sizeKm,prepared);
       }
     }
     preconditionTerrain(height, n, params);
@@ -7836,8 +7835,10 @@ function generateTerrain(n, params) {
       const spineA = Math.exp(-Math.pow(Math.abs(ry - ridgeCenterKm + Math.sin(rx / 13 + warpX * 3) * 2.5) / 4.8, 1.25));
       const spineB = Math.exp(-Math.pow(Math.abs(ry - ridgeCenterKm - ridgeSeparationKm + Math.sin(rx / 18 + 1.7) * 3) / 5.8, 1.2));
       const plate = Math.max(spineA, spineB * 0.72);
-      const edge = Math.min(nx, ny, 1 - nx, 1 - ny);
-      const shoreline = 1 - smoothstep(0.03, 0.22, edge);
+      const island=params.geomorphologyPreset==="volcanic_island";
+      const coast=island?Math.hypot(nx-.5,(ny-.5)*1.14)+.35:
+        coastalLandform?ny:.5+(worldYKm*ca-worldXKm*sa)/sizeKm;
+      const shoreline=smoothstep(.54,.93,coast+.36*warpX+.21*warpY+.14*(detail-.5));
 
       let normalized =
         0.08 +
@@ -7846,7 +7847,7 @@ function generateTerrain(n, params) {
         (microDetail - 0.5) * lerp(0.006, 0.075, complexity * diversity) +
         ridged * ridgeWeight * 0.34 +
         plate * tectonics * 0.56;
-      const coastal = normalized * (1 - shoreline * 0.6) - shoreline * 0.12;
+      const coastal = normalized * (1 - shoreline * 0.68) - shoreline * 0.19;
       normalized = lerp(normalized, coastal, coastalFrame);
 
       const alluvial = Math.exp(-Math.pow(Math.hypot(worldXKm - basinXKm, worldYKm - basinYKm) / 18, 2.5)) * (1 - ridgeWeight) * 105;
@@ -7859,7 +7860,44 @@ function generateTerrain(n, params) {
 
   applyGeomorphologyPresetToHeight(height, n, params);
   preconditionTerrain(height, n, params);
+  const regional=params.geomorphologyPreset==="custom"?smoothstep(48,96,sizeKm):
+    ["loess_plateau","badlands_coulee","canyon_plateau","andes_ridge_terrace","danxia_mesa"].includes(params.geomorphologyPreset)?1:0;
+  if(regional>0)shapeDrainage(height,n,params,regional);
   return height;
+}
+
+// Initial relief only. Reconnect incidental noise pits through shallow passes
+// before the real water balance. Deliberate closed basins and DEMs bypass this.
+function shapeDrainage(height,n,params,strength){
+  const sea=Number(params.seaLevel),cell=Number(params.mapSizeKm)*1000/(n-1);
+  const limit=Number(params.relief)*.085;
+  const tree={receiver:new Int32Array(height.length).fill(-1),order:new Uint32Array(height.length),count:0,
+    grade:clamp(cell*.001,.03,1.5)};
+  const grade=priorityFlood(height,n,sea,undefined,tree);
+  const scale=Math.min(1,cell/80);
+  // Split the correction between sediment infill and outlet incision rather
+  // than replacing depressions with a perfectly flat spill surface.
+  for(let i=0;i<height.length;i++){
+    if(height[i]>sea)grade[i]=height[i]+Math.min(limit,(grade[i]-height[i])*.38);
+  }
+  for(let k=tree.count-1;k>=0;k--){
+    const i=tree.order[k],j=tree.receiver[i];
+    if(j<0||height[j]<=sea)continue;
+    grade[j]=Math.max(sea+.02,height[j]-limit,Math.min(grade[j],grade[i]-tree.grade));
+  }
+  // Widen the cut into the adjacent banks, with no propagation during this pass.
+  for(let i=0;i<height.length;i++){
+    if(height[i]<=sea)continue;
+    let target=grade[i];
+    if(i>n&&i<height.length-n&&i%n>0&&i%n<n-1){
+      for(const nb of D8){
+        const j=i+nb.dy*n+nb.dx;
+        if(grade[j]>=target)continue;
+        target-=Math.max(0,target-grade[j]-cell*.24*nb.distance)*.018*scale;
+      }
+    }
+    height[i]=lerp(height[i],Math.max(sea+.02,height[i]-limit,target),strength);
+  }
 }
 
 function applyGeomorphologyPresetToHeight(height, n, params) {
@@ -7871,9 +7909,11 @@ function applyGeomorphologyPresetToHeight(height, n, params) {
     (scenicPresetById(params.scenicPreset)?.seedOffset || 0);
   const process = terrainPresetProcessProfile(params);
   for (let y = 0; y < n; y += 1) {
-    const ny = y / Math.max(1, n - 1);
+    const v = y / (n - 1);
     for (let x = 0; x < n; x += 1) {
-      const nx = x / Math.max(1, n - 1);
+      const u = x / (n - 1);
+      const nx=u+structuralOffset(u,v,seed+5099,n);
+      const ny=v+structuralOffset(v,u,seed+5113,n);
       const i = y * n + x;
       let delta = 0;
       if (id === "canyon_plateau") delta = canyonPlateauDelta(nx, ny, seed, relief, process);
@@ -7924,13 +7964,13 @@ function grandCanyonHeight(nx, ny, seed, relief, mapSizeKm) {
   const plateauNoise = (fbm(nx * 5.5 + 13, ny * 5.5 - 7, seed + 701, 4, 2, 0.5) - 0.5) * 65;
   const wallNoise = (fbm(nx * 16 - 9, ny * 16 + 21, seed + 733, 3, 2, 0.48) - 0.5) * 95;
   const branchIndex = Math.round((nx - side * 0.085 * distance) * 7 - 0.5);
-  const branchX = (branchIndex + 0.5) / 7 + side * 0.085 * distance +
+  const branchX = (branchIndex + .2+.6*hash01(branchIndex,side,seed+731)) / 7 + side * 0.085 * distance +
     Math.sin(distance * 8 + branchIndex * 2.7 + seed * 0.0001) * 0.012 * distance;
-  const branchWidth = 0.012 + distance * 0.012;
+  const branchWidth = (.012 + distance * .012)*(.63+.7*hash01(branchIndex,side,seed+743));
   const tributary = Math.exp(-Math.pow((nx - branchX) / branchWidth, 2)) *
     smoothstep(0.08, 0.25, distance) * (1 - smoothstep(1.08, 1.55, distance));
   const feederIndex = Math.round((nx - side * 0.16 * distance) * 15 - 0.5);
-  const feederX = (feederIndex + 0.5) / 15 + side * 0.16 * distance +
+  const feederX = (feederIndex + .16+.68*hash01(feederIndex,side,seed+753)) / 15 + side * 0.16 * distance +
     Math.sin(distance * 11 + feederIndex * 3.1 + seed * 0.00013) * 0.006 * distance;
   const feeder = Math.exp(-Math.pow((nx - feederX) / (0.009 + distance * 0.007), 2)) *
     smoothstep(0.35, 0.58, distance) * (1 - smoothstep(1.10, 1.45, distance));
@@ -8067,6 +8107,17 @@ function dissectedPlateauHeight(nx, ny, seed, relief, sizeKm, prepared) {
   const scale = clamp(relief / config.referenceReliefM, 0.4, 1.9);
   const feature = nearestFeature(field, nx, ny, sizeKm);
   let profile = featureProfile(config.profile, feature.distance, feature.shape);
+  if(config.profile==="stepped" && profile>0){
+    // Split nearby buttresses along irregular joints; leave distant plateau
+    // studies at the envelope scale rather than aliasing unresolved clefts.
+    const detail=1-smoothstep(12,32,sizeKm);
+    if(detail>0){
+      const density=sizeKm/config.spacingKm;
+      const joint=rockCells(nx*density*1.7,(ny+.38*nx)*density*1.2,seed+3041).joint;
+      const toe=smoothstep(.36,1,feature.distance);
+      profile*=1-detail*(1-smoothstep(.01,.14,joint))*(.24+.57*toe);
+    }
+  }
   if (config.talus) {
     profile += (1 - smoothstep(0.84, config.talus.width, feature.distance)) * config.talus.height;
   }
@@ -8098,6 +8149,16 @@ function dissectedPlateauHeight(nx, ny, seed, relief, sizeKm, prepared) {
   const cover = clamp(profile * corridorMask, 0, 1);
   let surface = baseM + (topM + topNoise - baseM) * cover;
   if (config.intact) {
+    const detail=1-smoothstep(12,32,sizeKm);
+    if(detail>0){
+      const exposure=fbm(nx*6+2,ny*6+3,seed+3779,4,2,.53);
+      const residual=fbm(nx*15+4,ny*14-3,seed+3833,4,2,.52);
+      const toe=1-smoothstep(.8,1.8,feature.distance);
+      const interfluve=smoothstep(.28,.77,exposure)*(.51+.49*residual);
+      const shoulder=(.23*toe+.56*interfluve)*(1-cover);
+      const weathering=cover*(.46*(1-exposure)**2+.17*(1-residual));
+      surface+=(topM-baseM)*detail*(shoulder-weathering);
+    }
     // Whole areas of the plateau were never dissected, so they stay at the shared summit level.
     const intactMask = smoothstep(config.intact.edge[0], config.intact.edge[1],
       fbm(nx * config.intact.noiseScale + 11, ny * config.intact.noiseScale - 2, seed + config.intact.salt, 3, 2, 0.5));
@@ -8166,7 +8227,7 @@ function mountFujiHeight(nx, ny, seed, relief, mapSizeKm) {
   const coneRadiusKm = clamp(sizeKm * 0.45, 5, 18);
   const cone = Math.pow(clamp(1 - radiusKm / coneRadiusKm, 0, 1), 1.15);
   const angle = Math.atan2(dy, dx);
-  const gully = Math.pow(0.5 + 0.5 * Math.sin(angle * 19 + Math.sin(radiusKm * 0.75 + seed * 0.0001) * 0.6), 7) *
+  const gully = Math.pow(0.5 + 0.5 * Math.sin(angle * 19 + 8*fbm(nx*7,ny*7,seed+1403,3,2,.5)), 7) *
     smoothstep(1.7, 3.2, radiusKm) * (1 - smoothstep(10, 15, radiusKm));
   const base = 570 + (fbm(nx * 4 + 8, ny * 4 - 5, seed + 1409, 3, 2, 0.5) - 0.5) * 60;
   const craterRim = Math.exp(-Math.pow((radiusKm - 0.39) / 0.22, 2)) * 115 * scale;
@@ -8204,14 +8265,14 @@ function linearDuneHeight(nx, ny, seed, relief, mapSizeKm, prepared) {
   const wavelengthKm = clamp(sizeKm * 0.055, 0.65, 2.3);
   // Crest lines wander along their own length, which is what keeps a dune field from looking combed.
   // The wander stays well under one wavelength so the field keeps a single strong alignment.
-  const warpKm = (fbm(alongKm / 13 + 3, 0, seed + 2203, 3, 2, 0.5) - 0.5) * wavelengthKm * 0.8;
+  const warpKm = (fbm(alongKm / 13 + 3, acrossKm/(wavelengthKm*3), seed + 2203, 3, 2, 0.5) - 0.5) * wavelengthKm * 1.15;
   const crestPhase = (acrossKm + warpKm) / wavelengthKm;
   const profile = crestPhase - Math.floor(crestPhase);
   const windward = Math.pow(profile / 0.7, 1.35);
   const lee = Math.pow(clamp(1 - (profile - 0.7) / 0.3, 0, 1), 0.8);
   const dune = profile < 0.7 ? windward : lee;
   const interduneM = 688 + (fbm(alongKm / 9, acrossKm / 9, seed + 2213, 2, 2, 0.5) - 0.5) * 8;
-  const duneHeightM = (92 + fbm(alongKm / 22 + 5, 0, seed + 2219, 3, 2, 0.5) * 40) * scale;
+  const duneHeightM = (60 + fbm(alongKm / 12 + 5, acrossKm/(wavelengthKm*1.7), seed + 2219, 3, 2, 0.5) * 102) * scale;
   const panKm = Math.hypot(xKm - sizeKm * 0.05, yKm + sizeKm * 0.045);
   const pan = 1 - smoothstep(sizeKm * 0.03, sizeKm * 0.085, panKm);
   const duneHeight = interduneM + dune * duneHeightM;
@@ -8256,7 +8317,7 @@ function fjordHeight(nx, ny, seed, relief, _sizeKm, { datumM, width, bend, phase
   const bedM = -122 - 255 * basin + 83 * sill + 110 * smoothstep(0.72, 0.92, ny);
   const wall = smoothstep(0.45, 1.66, distance);
   const rugged = fbm(nx * 9, ny * 7, seed + 3229, 4, 2, 0.5);
-  const spur = 0.5 + 0.5 * Math.sin(ny * 41 + (nx < center ? phase : phase + 2));
+  const spur = fbm(nx*4,ny*16,seed+3233,3,2,.5);
   const uplandM = relief * (0.37 + rugged * 0.32 + spur * 0.10);
   // Side troughs meet the main valley high on its wall.
   const branchY = ny + Math.max(0, distance - 0.9) * (nx < center ? -0.053 : 0.065);
@@ -8353,17 +8414,15 @@ function canyonPlateauDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFA
   const incision = Math.exp(-Math.pow(d * (26 + process.canyonIncision * 16), 1.65 + slotStrength * 0.28));
   const slot = Math.exp(-Math.pow(d * (74 + slotStrength * 70), 1.36)) * slotStrength;
   const rim = Math.exp(-Math.pow(Math.abs(d - 0.052) * (23 + process.structuralControl * 10), 2));
-  const terraces = (Math.floor((ny + nx * 0.18) * terraceCount) % 2 ? 1 : -1) * (0.016 + process.terraceFrequency * 0.022);
+  const terraces = (valueNoise(nx*5,d*terraceCount,seed+5123)-.5) * (0.032 + process.terraceFrequency * 0.044);
   return rim * relief * 0.18 * structural - incision * relief * incisionStrength - slot * relief * 0.28 + terraces * relief * smoothstep(0.08, 0.34, d);
 }
 
 function karstTowersDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT) {
   const density = 18 + process.karstTowerDensity * 16;
-  const sx = Math.sin((nx * density + seed * 0.002) * Math.PI);
-  const sy = Math.sin((ny * (density * 0.92) - seed * 0.0017) * Math.PI);
-  const towerPattern = clamp((sx * sy - 0.18) / 0.82, 0, 1);
-  const tower = Math.pow(towerPattern, 3.2 - process.karstTowerDensity * 1.05);
-  const cockpit = Math.pow(clamp((0.55 - Math.abs(sx * sy)) / 0.55, 0, 1), 1.8 + process.karstDissolution * 0.8);
+  const cells=rockCells(nx*density,ny*density*.83,seed+5201);
+  const tower=cells.core*smoothstep(.2,.85,cells.joint);
+  const cockpit=(1-smoothstep(.02,.46,cells.joint))*(.5+.5*process.karstDissolution);
   const valley = Math.exp(-Math.pow(Math.abs(ny - (0.5 + Math.sin(nx * 8 + seed * 0.004) * 0.075)) * 18, 2));
   const drownedLowland = process.floodedKarst * Math.pow(clamp(1 - ny * 0.8, 0, 1), 1.6);
   return tower * relief * (0.32 + process.karstTowerDensity * 0.22) - cockpit * relief * (0.08 + process.karstDissolution * 0.12) - valley * relief * 0.12 - drownedLowland * relief * 0.11;
@@ -8555,9 +8614,7 @@ function hoodoosAmphitheaterDelta(nx, ny, seed, relief, process = TERRAIN_PROCES
   const rim = Math.exp(-Math.pow(Math.abs(r - 0.6) * (9 + process.amphitheaterErosion * 7), 2));
   const basinCut = Math.exp(-Math.pow(r * (2.4 + process.amphitheaterErosion * 0.8), 1.7)) * amphitheater;
   const density = 18 + process.hoodooPillarDensity * 16;
-  const pillarA = Math.sin((nx * density + seed * 0.0017) * Math.PI);
-  const pillarB = Math.sin(((nx * 0.62 + ny * 0.86) * (density * 0.92) - seed * 0.0011) * Math.PI);
-  const pillarPattern = Math.pow(clamp((pillarA * pillarB - 0.08) / 0.92, 0, 1), 2.8);
+  const pillarPattern = rockCells(nx*density,(ny+nx*.32)*density,seed+5211).core;
   const pillarZone = smoothstep(0.24, 0.42, r) * (1 - smoothstep(0.72, 0.9, r));
   const caprock = Math.pow(0.5 + 0.5 * Math.sin((nx * 31 - ny * 23 + seed * 0.001) * Math.PI), 5) * pillarPattern;
   const frostChute = Math.pow(0.5 + 0.5 * Math.sin((nx * 21 + ny * 33 + seed * 0.002) * Math.PI), 4) * process.frostWedging;
@@ -8578,11 +8635,11 @@ function limestoneSeaStacksDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS
   const undercut = Math.exp(-Math.pow(Math.abs(d - 0.02) * (32 + process.waveUndercut * 20), 2));
   let stacks = 0;
   let notches = 0;
-  for (let k = 0; k < 5; k += 1) {
-    const cx = 0.16 + k * 0.17 + Math.sin(seed * 0.001 + k * 1.9) * 0.025;
-    const cy = 0.74 + Math.sin(seed * 0.0013 + k * 1.4) * 0.045;
+  for (let k = 0; k < 9; k += 1) {
+    const cx = .06+.88*hash01(k,8,seed+5281);
+    const cy = .72+.13*hash01(k,11,seed+5287);
     const distance = Math.hypot((nx - cx) * 1.1, (ny - cy) * 1.34);
-    const stack = Math.exp(-Math.pow(distance * (20 + process.seaStackIsolation * 9), 2));
+    const stack = Math.exp(-Math.pow(distance * (16 + process.seaStackIsolation * 9+hash01(k,7,seed)*24), 2));
     stacks = Math.max(stacks, stack);
     notches = Math.max(notches, stack * Math.exp(-Math.pow(Math.abs(ny - (cy - 0.018)) * (42 + process.waveUndercut * 20), 2)));
   }
@@ -8598,19 +8655,16 @@ function limestoneSeaStacksDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS
 
 function quartzSandstonePillarsDelta(nx, ny, seed, relief, process = TERRAIN_PROCESS_DEFAULT) {
   const density = 14 + process.sandstonePillarIsolation * 13;
-  const jointA = Math.sin((nx * density + seed * 0.0012) * Math.PI);
-  const jointB = Math.sin(((nx * 0.34 + ny * 0.94) * density - seed * 0.0016) * Math.PI);
-  const pillarCore = Math.pow(clamp((jointA * jointB - 0.02) / 0.98, 0, 1), 2.45);
+  const {core:pillarCore,joint}=rockCells(nx*density,(ny+nx*.34)*density,seed+5309);
   const pillarZone = smoothstep(0.16, 0.72, fbm(nx * 2.2, ny * 2.2, seed + 2903, 3, 2, 0.52));
-  const grooveA = Math.pow(1 - Math.abs(jointA), 9 + process.jointControlledPillar * 7);
-  const grooveB = Math.pow(1 - Math.abs(jointB), 8 + process.jointControlledPillar * 7);
+  const groove = 1-smoothstep(.01,.15+.12*process.jointControlledPillar,joint);
   const valley = Math.exp(-Math.pow(Math.abs(ny - (0.5 + Math.sin(nx * 8.4 + seed * 0.002) * 0.07)) * (17 + process.hydrologyCoupling * 10), 2));
   const capNoise = smoothstep(0.55, 0.82, fbm(nx * 9.0, ny * 9.0, seed + 3011, 3, 2, 0.48));
   const caprock = pillarCore * capNoise * process.caprockProtection;
   return (
     pillarCore * pillarZone * relief * (0.16 + process.sandstonePillarIsolation * 0.18) +
     caprock * relief * 0.055 -
-    Math.max(grooveA, grooveB) * pillarZone * relief * (0.045 + process.jointControlledPillar * 0.08) -
+    groove * pillarZone * relief * (0.045 + process.jointControlledPillar * 0.08) -
     valley * relief * process.hydrologyCoupling * 0.08
   );
 }
@@ -17415,7 +17469,7 @@ function resolvePlayaTerminal(model, params) {
   return { index, elevationM, boundaryLowerBoundM };
 }
 
-function priorityFlood(height, n, seaLevel, inlandTerminal) {
+function priorityFlood(height, n, seaLevel, inlandTerminal, tree=null) {
   const filled = new Float32Array(height.length);
   const closed = new Uint8Array(height.length);
   const heap = new MinHeap();
@@ -17439,6 +17493,7 @@ function priorityFlood(height, n, seaLevel, inlandTerminal) {
 
   while (heap.length > 0) {
     const { index, priority } = heap.pop();
+    if(tree)tree.order[tree.count++]=index;
     const x = index % n;
     const y = Math.floor(index / n);
     for (const nb of D8) {
@@ -17447,7 +17502,9 @@ function priorityFlood(height, n, seaLevel, inlandTerminal) {
       if (nx < 0 || ny < 0 || nx >= n || ny >= n) continue;
       const ni = ny * n + nx;
       if (closed[ni]) continue;
-      const elevation = Math.max(height[ni], priority + EPSILON);
+      if(tree)tree.receiver[ni]=index;
+      const step=tree?tree.grade*nb.distance*(1+Math.min(6,Math.max(0,(height[ni]-height[index])*.08))):EPSILON;
+      const elevation = Math.max(height[ni], priority + step);
       pushCell(ni, elevation);
     }
   }
@@ -17830,7 +17887,7 @@ function rebuildRiverNetworkFromCurrentFlow(model, params) {
   const sorted = model.sortedByHeight?.length === len
     ? model.sortedByHeight
     : Array.from({ length: len }, (_, index) => index).sort((a, b) => model.filledHeight[b] - model.filledHeight[a]);
-  const isChannelCell = (index) => model.flowAccumulation[index] >= threshold || hydrologyMask?.[index] > 0;
+  const isChannelCell = (index) => channelCandidate(model,index,threshold,hydrologyMask);
   const primaryReceiver = (index) => {
     if (model.flowRouting === "dinf") {
       const receiver = model.dInfinityReceiver?.[index] ?? -1;
@@ -17927,7 +17984,7 @@ function computeHydraulicDiagnostics(model, params) {
       ? Math.max(0, model.filledHeight[i] - model.filledHeight[receiver])
       : Math.tan((Math.max(0.01, model.slope?.[i] ?? 0) * Math.PI) / 180) * cellM;
     const energySlope = clamp(drop / receiverDistance, 0.00003, 0.35);
-    const isChannel = model.flowAccumulation[i] >= threshold || hydrologyMask?.[i] > 0;
+    const isChannel = channelCandidate(model,i,threshold,hydrologyMask);
     channelMask[i] = isChannel ? 1 : 0;
 
     const vegetation = model.surface?.vegetation?.[i] ?? 0;

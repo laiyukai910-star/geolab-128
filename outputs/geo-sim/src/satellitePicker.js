@@ -139,9 +139,9 @@ export function createPicker({apply,renderer,local,canApply}){
     request?.abort();query?.abort();
     renderer.mapOpen=false;
   };
-  return {open(){
-    lat.value=$("aoiLat").value;lon.value=$("aoiLon").value;
-    size.value=$("aoiSizeKm").value;
+  return {open(region){
+    lat.value=region?.lat??$("aoiLat").value;lon.value=region?.lon??$("aoiLon").value;
+    size.value=region?.sizeKm??$("aoiSizeKm").value;
     source.value=+lon.value>=-124&&+lon.value<=-67&&+lat.value>=25&&+lat.value<=49?"us":"global";
     $("locations").replaceChildren();
     $("locationQuery").value="";

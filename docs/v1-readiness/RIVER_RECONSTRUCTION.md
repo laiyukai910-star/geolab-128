@@ -58,6 +58,37 @@ Important assumptions remain:
 counts, slope regularization, supercritical counts and maximum relative residual.
 The solver runs inside the existing model workflow; it is not a new Rust solver.
 
+## Bed change
+
+**Evolve river bed** updates the working elevation field. Each of four experimental
+passes recomputes browser hydrology, distributes sediment using the selected routing
+fractions, then applies the changes together. The worker can subsequently reconcile
+the final MFD hydrology with Rust. A pass is not a year or a calibrated flood.
+
+The procedure follows the supply-versus-capacity distinction described in
+[USACE sediment continuity](https://www.hec.usace.army.mil/confluence/rasdocs/rassed1d/1d-sediment-transport-technical-reference-manual/sediment-continuity).
+Volumes use constant bulk packing. The capacity proxy depends on reach footprint,
+actual bed drop, depth, power and deposition index. Excess incoming material
+settles. A deficit permits shear-limited incision resisted by vegetation and roots.
+There is no cutting through an adverse bed slope. On bends, outer-bank erosion
+and inner-bar deposition are partitions of those totals, not extra sources.
+They require suitable adjacent cells and a channel wider than a quarter of a grid
+step. A coarse map can therefore show zero bank erosion. Slope redistribution
+is a separate simultaneous transfer between nodes.
+
+Signed DEM volume change plus the change in retained sub-precision increments
+plus outgoing bulk volume should be near zero. Sea and open outlets count as
+export, not offshore deposition. The map shows the signed fluvial change of
+largest magnitude in each display pixel. CSV includes every changed fluvial
+node, with zero-based column and row, distance from west and north in km,
+signed bulk change in cubic metres and equivalent node-average change in mm.
+Negative is removal. Neither map nor CSV includes slope relaxation.
+
+In dry areas, the area threshold also screens annual discharge against an
+equivalent runoff depth over the threshold area: 100 mm at P/PET <= 0.1,
+decreasing linearly to zero at 0.2. External flowline masks bypass this screen.
+This heuristic selects channels, not perennial flow or the annual water balance.
+
 ## Connected Mesh
 
 The river display graph retains supplied directions and deduplicates repeated

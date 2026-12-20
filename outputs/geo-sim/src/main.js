@@ -1,5 +1,8 @@
 import { updateAnalysisLegend } from "./analysisLegend.js";
 import { bindTerrainCapture, capturePlan } from "./terrainCapture.js";
+import { updateBedPanel } from "./bedPanel.js";
+import { bindOverview, renderOverview } from "./overview.js";
+import { scenicWindow } from "./scenicRegions.js";
 import { setupWorkspace } from "./workspace.js";
 import { mapStroke } from "./channelForm.js";
 import { probeColumn, measureTerrain } from "./continuousGrid.js";
@@ -210,7 +213,6 @@ const ids = [
 const ui = Object.fromEntries(ids.map((id) => [id, document.getElementById(id)]));
 const sceneNode = document.getElementById("scene");
 const statusNode = document.getElementById("status");
-const metricStrip = document.getElementById("metricStrip");
 const subtitle = document.getElementById("modelSubtitle");
 const windLabel = document.getElementById("windLabel");
 const riverLabel = document.getElementById("riverLabel");
@@ -855,9 +857,19 @@ function bindUi() {
   document.getElementById("applyTerrainPreset")?.addEventListener("click", applyTerrainPresetSelection);
   ui.continentTemplate?.addEventListener("change", updateContinentTemplateStatus);
   ui.geomorphologyPreset?.addEventListener("change", updateTerrainPresetStatus);
-  ui.scenicPreset?.addEventListener("change", updateTerrainPresetStatus);
+  bindOverview(()=>model?.stats);
+  ui.scenicPreset?.addEventListener("change",()=>{
+    updateTerrainPresetStatus();
+    const site=scenicWindow(ui.scenicPreset.value);
+    if(site){
+      ui.mapSizeKm.value=String(site.sizeKm);
+      document.getElementById("aoiSizeKm").value=String(site.sizeKm);
+      updateLabels();
+    }
+  });
   document.getElementById("runModel").addEventListener("click", () => runExistingModel("重新演算"));
   document.getElementById("applyErosion").addEventListener("click", applyErosion);
+  document.getElementById("evolveBed").addEventListener("click", applyErosion);
   document.getElementById("resetCamera").addEventListener("click", () => renderer.resetCamera());
   const overview=document.getElementById("riverOverview"), audit=document.getElementById("riverHeadAudit");
   overview.addEventListener("change",()=>{
@@ -1314,6 +1326,10 @@ async function applyDataBundle(bundle, useCapture) {
       ui.mapSizeKm.add(opt);
     }
     writeAoi({...readAoi(),lat:a.lat,lon:a.lon,sizeKm:a.sizeKm});
+    // A DEM has its own datum and drainage. Never force a synthetic terminal basin on it.
+    ui.scenicPreset.value="none";
+    ui.geomorphologyPreset.value="custom";
+    ui.scenicPreset.dispatchEvent(new Event("change"));
     ui.latitude.value = String(a.lat);
     // Preserve a usable drainage density when importing a small square.
     const limit=Math.max(.01,Math.round(a.sizeKm*a.sizeKm*72/16384*100)/100);
@@ -2609,6 +2625,13 @@ function exportEcologicalIntegrityCSV() {
 }
 
 async function applyTerrainPresetSelection() {
+  if(externalLayers?.dem && Number(ui.externalDataWeight.value)>0){
+    const zh=globalThis.__geoLabLocale?.locale==="zh-CN";
+    if(!confirm(zh?"切换到模拟地貌？外部数据权重将设为 0，已加载的数据保留。":
+      "Switch to generated terrain? External weight will be set to zero. Loaded data is retained."))return;
+    ui.externalDataWeight.value="0";
+    renderer.installImagery(null);
+  }
   const previousScenicPreset = params.scenicPreset;
   const previousGeomorphologyPreset = params.geomorphologyPreset;
   const next = applyTerrainPresetParams(readParams(), {
@@ -2620,6 +2643,14 @@ async function applyTerrainPresetSelection() {
   params = next;
   writeParams(params);
   updateTerrainPresetStatus();
+  if(next.scenicPreset!=="none" && next.mapSizeKm<64){
+    ui.subsurfaceDisplayScale.value=String(Math.max(1,Math.round(next.mapSizeKm/6.4)));
+    ui.verticalScale.value="1";
+    const limit=Math.max(.01,Math.round(next.mapSizeKm**2*72/16384*100)/100);
+    if(!["desert_dune","evaporite_playa"].includes(next.geomorphologyPreset)){
+      ui.riverThreshold.value=String(Math.min(next.riverThreshold,limit));
+    }
+  }
   const scenic = SCENIC_REPRODUCTION_PRESETS.find((preset) => preset.id === params.scenicPreset);
   const geomorphology = GEOMORPHOLOGY_PRESETS.find((preset) => preset.id === params.geomorphologyPreset);
   const scenicDisplay = terrainPresetDisplayInfo(scenic, "scenic");
@@ -2769,7 +2800,17 @@ async function runTemporalModel(label = "时间") {
 }
 
 async function applyErosion() {
-  if (!model) return;
+  if (!model || document.getElementById("evolveBed").disabled) return;
+  const buttons=["evolveBed","applyErosion"].map(id=>document.getElementById(id));
+  for(const button of buttons)button.disabled=true;
+  try{
+    await runBedPasses();
+  }finally{
+    for(const button of buttons)button.disabled=false;
+  }
+}
+
+async function runBedPasses(){
   const job = ++modelJobSerial;
   params = readParams();
   setStatus("执行水蚀与坡面调整");
@@ -3369,6 +3410,7 @@ function updateBenthicReadout() {
 }
 
 function updateRiverDiagnostics(){
+  updateBedPanel(model,download);
   const d=model?.hydraulics?.normalDepthDiagnostics;
   if(!d)return;
   const geo=renderer?.river3DStats;
@@ -3384,6 +3426,15 @@ function updateRiverDiagnostics(){
   if(geo&&document.getElementById("riverHeadAudit").checked){
     lines.push((zh?"橙色 · 涉及填洼 ":"Orange · touches fill ")+geo.filledHeadEdges+
       (zh?" / 玫红 · 其他 ":" / Pink · other ")+(geo.risingHeadEdges-geo.filledHeadEdges));
+  }
+  const bed=model.bedEvolution;
+  if(bed){
+    lines.push((zh?"上次冲淤 · 步数 ":"Last bed run · steps ")+bed.passes,
+      (zh?"河床下切 / 岸蚀 ":"Incision / bank erosion ")+format(bed.incisedM3,1)+" / "+format(bed.bankErosionM3,1)+" m³",
+      (zh?"沉积 / 其中边滩 ":"Deposit / of which bars ")+format(bed.depositedM3,1)+" / "+format(bed.barM3,1)+" m³",
+      (zh?"输出 / 坡面搬运 ":"Export / slope transfer ")+format(bed.exportedM3,1)+" / "+format(bed.slopeTransferM3,1)+" m³",
+      (zh?"地形净变 / 余量净变 ":"DEM / carry change ")+format(bed.storedChangeM3,2)+" / "+format(bed.pendingChangeM3,2)+" m³",
+      (zh?"收支差 ":"Balance error ")+bed.residualM3.toExponential(2)+" m³");
   }
   document.getElementById("riverDiagnostics").replaceChildren(...lines.map(line=>{
     const div=document.createElement("div");div.textContent=line;return div;
@@ -3408,69 +3459,8 @@ function updateMetrics() {
   const eventDynamics = stats.hazards?.eventDynamics || null;
   const eventPulses = eventDynamics?.currentYearPulses || null;
   const seasonalState = stats.hazards?.seasonalState || eventDynamics?.seasonalState || null;
-  const cleanTerrainPresetMetricChips = [
-    stats.terrainPreset?.active ? `<span>地貌 ${stats.terrainPreset.labelZh}</span>` : "",
-    stats.terrainPreset?.scenicPreset && stats.terrainPreset.scenicPreset !== "none" ? `<span>景区 ${stats.terrainPreset.scenicLabelZh}</span>` : ""
-  ].filter(Boolean);
-  metricStrip.innerHTML = [
-    ...cleanTerrainPresetMetricChips,
-    `<span>最高点 ${Math.round(stats.maxElevation)} m</span>`,
-    `<span>主河道 ${format(stats.mainChannelLengthKm, 1)} km</span>`,
-    `<span>汇流 ${stats.flowRouting === "dinf" ? "D∞" : String(stats.flowRouting || "d8").toUpperCase()}</span>`,
-    `<span>平均降水 ${Math.round(stats.meanPrecipitation)} mm/yr</span>`,
-    `<span>粗糙 ${format(stats.meanRoughness || 0, 1)} m</span>`,
-    `<span>LAI ${format(stats.meanLeafAreaIndex, 1)}</span>`,
-    Number.isFinite(stats.meanVegetationResilience) ? `<span>植被韧性 ${format(stats.meanVegetationResilience, 2)}</span>` : "",
-    stats.landscapeNetwork ? `<span>生态区块 ${stats.landscapeNetwork.blockCount}</span>` : "",
-    Number.isFinite(stats.landscapeNetwork?.meanConnectivity) ? `<span>区块连通 ${format(stats.landscapeNetwork.meanConnectivity, 2)}</span>` : "",
-    stats.wildlife ? `<span>动物 ${stats.wildlife.activeSpeciesCount}/${stats.wildlife.speciesCount} 种</span>` : "",
-    Number.isFinite(stats.wildlife?.totalPopulationEstimate) ? `<span>种群估算 ${Math.round(stats.wildlife.totalPopulationEstimate)}</span>` : "",
-    stats.wildlife?.migrationLinkCount ? `<span>迁徙廊道 ${stats.wildlife.migrationLinkCount}</span>` : "",
-    Number.isFinite(stats.wildlife?.ecologicalIntegrityIndex) ? `<span>生态完整性 ${Math.round(stats.wildlife.ecologicalIntegrityIndex * 100)}%</span>` : "",
-    Number.isFinite(stats.wildlife?.hillNumberQ1) ? `<span>有效物种 q1 ${format(stats.wildlife.hillNumberQ1, 1)}</span>` : "",
-    Number.isFinite(stats.landscapeNetwork?.mapAreaClosurePct) ? `<span>面积闭合 ${format(stats.landscapeNetwork.mapAreaClosurePct, 1)}%</span>` : "",
-    Number.isFinite(stats.physicalCoupling?.processIntegrityIndex) ? `<span>物理门控 ${Math.round(stats.physicalCoupling.processIntegrityIndex * 100)}%</span>` : "",
-    Number.isFinite(stats.physicalCoupling?.couplingIntegrityIndex) ? `<span>过程联动 ${Math.round(stats.physicalCoupling.couplingIntegrityIndex * 100)}%</span>` : "",
-    globalThis.__geoLabGpuStats
-      ? `<span>GPU ${globalThis.__geoLabGpuStats.hardwareAccelerated === false ? "兼容" : "硬件"} · ${globalThis.__geoLabGpuStats.webglVersion}</span>`
-      : "",
-    Number.isFinite(stats.meanBiomassCarbonKgM2) ? `<span>碳储量 ${format(stats.meanBiomassCarbonKgM2, 1)} kg/m2</span>` : "",
-    Number.isFinite(stats.dataConfidence?.meanObservedSupport) ? `<span>数据可信 ${format(stats.dataConfidence.meanObservedSupport, 2)}</span>` : "",
-    `<span>入渗 ${format(stats.meanInfiltrationCapacity || 0, 2)}</span>`,
-    `<span>蒸散 ${Math.round(stats.meanActualEvapotranspiration || 0)} mm/yr</span>`,
-    Number.isFinite(stats.hydraulicDiagnostics?.meanChannelVelocityMs) ? `<span>河道流速 ${format(stats.hydraulicDiagnostics.meanChannelVelocityMs, 2)} m/s</span>` : "",
-    Number.isFinite(stats.hydraulicDiagnostics?.highErosionAreaKm2) ? `<span>强侵蚀 ${format(stats.hydraulicDiagnostics.highErosionAreaKm2, 0)} km2</span>` : "",
-    `<span>风 ${format(stats.meanWindSpeed || 0, 1)} m/s</span>`,
-    stats.calibration?.biasPct !== null ? `<span>校准偏差 ${format(stats.calibration.biasPct, 0)}%</span>` : `<span>径流 ${format(stats.meanRunoffCoefficient, 2)}</span>`,
-    Number.isFinite(stats.calibration?.advisor?.overallScore) ? `<span>校准评分 ${format(stats.calibration.advisor.overallScore, 2)}</span>` : "",
-    Number.isFinite(stats.calibration?.hydrograph?.metrics?.kge) ? `<span>KGE ${format(stats.calibration.hydrograph.metrics.kge, 2)}</span>` : "",
-    stats.meteorologyBoundary?.selectedYear ? `<span>边界年 ${stats.meteorologyBoundary.selectedYear}</span>` : "",
-    Number.isFinite(stats.meteorologyBoundary?.hazardMultipliers?.flood) ? `<span>边界暴雨 ${format(stats.meteorologyBoundary.hazardMultipliers.flood, 2)}</span>` : "",
-    stats.calibration?.comparison?.comparisonSource ? `<span>${localizedComparisonSource(stats.calibration.comparison.comparisonSource)}</span>` : "",
-    Number.isFinite(stats.waterBudget?.outletRunoffCoefficientByVolume) ? `<span>Q/P ${format(stats.waterBudget.outletRunoffCoefficientByVolume, 2)}</span>` : "",
-    Number.isFinite(stats.waterBudget?.residualPctOfInput) ? `<span>水量余项 ${format(stats.waterBudget.residualPctOfInput, 0)}%</span>` : "",
-    Number.isFinite(stats.calibration?.drainageArea?.areaBiasPct) ? `<span>面积差 ${format(stats.calibration.drainageArea.areaBiasPct, 0)}%</span>` : "",
-    Number.isFinite(stats.calibration?.gageLocation?.nearestRiverDistanceKm) ? `<span>站河距 ${format(stats.calibration.gageLocation.nearestRiverDistanceKm, 1)} km</span>` : "",
-    stats.externalFlowlines ? `<span>河网约束 ${stats.externalFlowlines.constrainedCellCount}</span>` : "",
-    stats.externalSurfacePatches ? `<span>地表情景 ${stats.externalSurfacePatches.affectedCellCount}</span>` : "",
-    stats.externalInfrastructure ? `<span>人造影响 ${stats.externalInfrastructure.affectedCellCount}</span>` : "",
-    stats.subsurface ? `<span>地下 ${stats.subsurface.layerCount} 层 · ${format(stats.subsurface.depthM, 0)} m</span>` : "",
-    stats.subsurface?.externalControl?.matchedObservationCount ? `<span>钻孔校准 ${stats.subsurface.externalControl.matchedObservationCount}</span>` : "",
-    Number.isFinite(stats.subsurface?.meanWaterTableDepthM) ? `<span>水位埋深 ${format(stats.subsurface.meanWaterTableDepthM, 1)} m</span>` : "",
-    Number.isFinite(stats.subsurface?.meanAquiferPotential) ? `<span>含水潜势 ${format(stats.subsurface.meanAquiferPotential, 2)}</span>` : "",
-    Number.isFinite(stats.subsurface?.meanFractureRisk) ? `<span>裂隙风险 ${format(stats.subsurface.meanFractureRisk, 2)}</span>` : "",
-    Number.isFinite(stats.subsurface?.meanVoxelObservedSupport) ? `<span>地下可信 ${format(stats.subsurface.meanVoxelObservedSupport, 2)}</span>` : "",
-    Number.isFinite(stats.subsurface?.meanEngineeringRisk) ? `<span>地下风险 ${format(stats.subsurface.meanEngineeringRisk, 2)}</span>` : "",
-    `<span>主气候 ${climate.code} ${climate.name}</span>`,
-    stats.hazards ? `<span>灾害 ${format(stats.hazards.meanCurrentCompositeHazard ?? stats.hazards.meanCompositeHazard, 2)}</span>` : "",
-    eventDynamics ? `<span>当年事件 ${format(eventDynamics.meanCurrentEventComposite, 2)}</span>` : "",
-    eventPulses
-      ? `<span>脉冲 洪${format(eventPulses.flood, 2)} 干${format(eventPulses.drought, 2)} 火${format(eventPulses.wildfire, 2)} 坡${format(eventPulses.landslide, 2)}</span>`
-      : "",
-    seasonalState ? `<span>日序 ${seasonalState.dayOfYear} · ${seasonalState.season || "season"}</span>` : "",
-    seasonalState ? `<span>积雪 ${format(seasonalState.meanSnowpackMm || 0, 1)} mm · ET30 ${format(seasonalState.meanPotentialEtMm || 0, 1)} mm</span>` : "",
-    stats.timeProgression ? `<span>时间 ${format(stats.timeProgression.currentYear ?? stats.timeProgression.years, 0)}/${format(stats.timeProgression.years, 0)} 年</span>` : ""
-  ].filter(Boolean).join("");
+  document.getElementById("metricStrip").dataset.climate=climate.code;
+  renderOverview(stats);
   if (hazardLabel && stats.hazards) {
     const mode = LOCALIZED_DISASTER_MODES[stats.hazards.mode] || stats.hazards.mode || "未知";
     const eventText = eventDynamics ? ` · 当年事件 ${format(eventDynamics.meanCurrentEventComposite, 2)} · ${dominantPulseLabel(eventPulses)}` : "";

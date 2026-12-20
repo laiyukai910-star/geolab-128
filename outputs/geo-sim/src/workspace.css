@@ -119,3 +119,47 @@ dialog::backdrop{background:#05101899}
 .map-body{grid-template-columns:1fr;grid-template-rows:44% 56%}
 .map-options{padding:10px;gap:6px}
 }
+#bedPanel { font-size: 12px; line-height: 1.7; padding: 6px 0; }
+#bedRaster { display:block; width:100%; aspect-ratio:1; cursor:crosshair; border-radius:4px; }
+#bedSample { display:block; min-height:22px; color:var(--muted); }
+#bedKey { display:flex; justify-content:space-between; }
+#bedKey span:first-child { color:#6ed7ff; }
+#bedKey span:last-child { color:#ffb160; }
+#bedCsv, #evolveBed, #scenicCapture { width:100%; }
+.viewport{display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);container-type:inline-size}
+.viewport .scene,.viewport .camera-tools,.viewport #imageryCredit,.viewport .scene-tools{grid-area:1/1/2/2}
+.viewport .scene{position:relative;min-height:0;min-width:0;overflow:hidden}
+#imageryCredit{bottom:8px}
+#overview{grid-row:2;grid-column:1;position:relative;background:#10191e;color:#ecf4f6;border-top:1px solid #33454c}
+#overview .topbar{position:static;max-width:none;border-radius:0;padding:4px 14px;gap:14px;background:#1a282e;pointer-events:auto;flex-wrap:wrap;row-gap:2px}
+#overview .topbar p{font-size:12px}
+#overview .status-pill{max-width:none;white-space:normal;text-align:left}
+.overview-actions{margin-left:auto;display:flex;gap:4px}
+.overview-actions button{display:flex;align-items:center;gap:6px;background:transparent;color:#dbeaed;font-size:12px;min-height:26px;padding:3px 7px;border:0}
+.overview-actions button:hover,.overview-actions button#metricsMore[aria-expanded=true]{color:var(--accent);background:#27443f}
+#metricsFold svg{transform:rotate(-90deg)}
+#metricsFold[aria-expanded=true] svg{transform:rotate(90deg)}
+#metricStrip{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));padding:10px 0;max-height:43vh;overflow:auto;font-variant-numeric:tabular-nums}
+#metricStrip section{min-width:0;padding:0 14px;border-inline-end:1px solid #2a3940}
+#metricStrip section:last-child{border:none}
+#metricStrip h3{display:flex;align-items:center;gap:6px;margin:0 0 5px;font:600 13px/18px system-ui}
+#metricStrip section div{display:flex;align-items:baseline;justify-content:space-between;gap:3px 8px;font-size:12px;line-height:20px;flex-wrap:wrap}
+#metricStrip span{color:#aabdc4}
+#metricStrip strong{margin-left:auto;overflow-wrap:anywhere;text-align:right;font-weight:550}
+#overview:not(.all-metrics) section div:nth-of-type(n+6){display:none}
+@container (max-width:1170px){
+  #metricStrip{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:10px}
+  #metricStrip section div{line-height:18px}
+  #overview:not(.all-metrics) section div:nth-of-type(n+4){display:none}
+}
+@container (max-width:640px){
+  #metricStrip{grid-template-columns:repeat(2,minmax(0,1fr));max-height:35vh}
+  #metricStrip section{padding:0 9px}
+  #overview .topbar{padding:4px 9px;gap:3px}
+  #overview .topbar p{font-size:11px}
+  #overview:not(.all-metrics) section div:nth-of-type(n+3){display:none}
+}
+@media(max-height:760px){
+  #overview:not(.all-metrics) section div:nth-of-type(n+4){display:none}
+  #metricStrip{padding:6px 0;row-gap:6px}
+}

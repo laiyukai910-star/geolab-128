@@ -190,6 +190,11 @@ export class SceneVolume {
     if(this.habitatDisplay)this.habitatDisplay.visible=submerged;
     this.sky.visible = this.params.sky3DEnabled !== false && !submerged;
     this.sky.material.uniforms.time.value = seconds;
+    const sky=this.sky.material.uniforms;
+    const bearing=(Number(this.params.windDirection)||0)*Math.PI/180;
+    const speed=Math.min(50,Math.max(0,Number(this.params.windSpeed)||0))*.00045;
+    sky.windDrift.value.set(Math.sin(bearing)*speed,-Math.cos(bearing)*speed);
+    sky.skyHumidity.value=THREE.MathUtils.clamp(Number(this.params.humidity??.75)/1.5,0,1);
     for (const water of this.waterMeshes) water.material.userData.waterUniforms.waterTime.value = seconds;
     for(const mesh of this.habitatDisplay?.children||[])if(mesh.material.userData.organismTime)mesh.material.userData.organismTime.value=seconds;
     for(const mesh of this.caveDisplay?.children||[])if(mesh.material?.userData.organismTime)mesh.material.userData.organismTime.value=seconds;

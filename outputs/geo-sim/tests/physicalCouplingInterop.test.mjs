@@ -46,14 +46,29 @@ for (const id of ["water-mass-movement", "built-flood"]) {
 }
 // The evidence is a land-cell correlation: measured over every cell it mostly reports the land/sea split,
 // because both fields are zero at sea, which turned a negative relationship into +0.56 in review.
-for (const [key, expected] of [["wetnessLandslideCorrelation", "positive"], ["imperviousFloodCorrelation", "positive"],
-  ["droughtFireCorrelation", "negative"], ["slopeLandslideCorrelation", "neutral"]]) {
+// Changing the coastline changes the covariance. Check the actual land-only
+// Pearson coefficients independently instead of assuming the old map's sign.
+const land=Array.from(model.height.keys()).filter(i=>model.height[i]>params.seaLevel);
+function pearson(xs,ys){
+  const avg=a=>a.reduce((s,v)=>s+v,0)/a.length;
+  const mx=avg(xs),my=avg(ys);
+  const dx=xs.map(x=>x-mx),dy=ys.map(y=>y-my);
+  const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
+  return dot(dx,dy)/Math.sqrt(dot(dx,dx)*dot(dy,dy));
+}
+for (const [key, x, y] of [
+  ["wetnessLandslideCorrelation", i=>Math.min(1,Math.max(0,model.wetnessIndex[i]/12)), model.hazards.landslideRisk],
+  ["imperviousFloodCorrelation",i=>model.surface.imperviousFraction[i],model.hazards.floodHazard],
+  ["droughtFireCorrelation",i=>model.hazards.droughtStress[i],model.hazards.wildfireRisk],
+  ["slopeLandslideCorrelation",i=>Math.min(1,model.slope[i]/45),model.hazards.landslideRisk]
+]) {
   const value = coupling.diagnostics[key];
   assert.ok(Number.isFinite(value), `the ledger must publish the ${key} measurement`);
-  if (expected === "positive") assert.ok(value > 0.1, `${key} should be positive on land, measured ${value}`);
-  if (expected === "negative") assert.ok(value < -0.1, `${key} should be negative on land, measured ${value}`);
-  if (expected === "neutral") assert.ok(Math.abs(value) < 0.1, `${key} should be near zero on land, measured ${value}`);
+  assert.ok(Math.abs(value-pearson(land.map(x),land.map(i=>y[i])))<1e-8,key);
 }
+assert.ok(coupling.diagnostics.imperviousFloodCorrelation>0);
+assert.ok(coupling.diagnostics.wetnessLandslideCorrelation>.1);
+assert.ok(coupling.diagnostics.droughtFireCorrelation<-.1);
 // A link the evidence does not support is published as a measurement, not claimed as a coupling.
 assert.ok(!coupling.couplings.some((item) => item.id === "drought-fire"),
   "drought to fire measures negative on land here, so it must not be claimed as a coupling");

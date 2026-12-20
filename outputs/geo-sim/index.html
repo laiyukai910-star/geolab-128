@@ -45,19 +45,20 @@
           <button id="homeCamera" data-hint="重置视角|Reset camera"><i data-symbol="LocateFixed"></i></button>
         </div>
         <div id="imageryCredit" data-i18n-skip hidden></div>
+        <footer id="overview">
         <div class="topbar">
           <div>
             <h1>GeoLab 128</h1>
             <p id="modelSubtitle">128 km × 128 km · 16,384 km² · 网格演算中</p>
           </div>
           <div class="status-pill" id="status">初始化</div>
+          <div class="overview-actions" data-i18n-skip>
+            <button id="metricsMore" aria-controls="metricStrip" aria-expanded="false"><i data-symbol="Layers"></i><span data-label="完整数据|All metrics"></span></button>
+            <button id="metricsFold" aria-controls="metricStrip" aria-expanded="true" data-hint="收放数据总览|Toggle overview"><i data-symbol="ChevronRight"></i></button>
+          </div>
         </div>
-        <div class="metric-strip" id="metricStrip">
-          <span>最高点 -- m</span>
-          <span>主河道 -- km</span>
-          <span>降水 -- mm/yr</span>
-          <span>气候带 --</span>
-        </div>
+        <div id="metricStrip" data-i18n-skip></div>
+        </footer>
       </section>
 
       <button class="drawer-scrim" id="drawerScrim" type="button" aria-label="关闭参数抽屉" hidden></button>
@@ -129,9 +130,10 @@
               <select id="geomorphologyPreset"></select>
             </label>
             <label>
-              景区参考（程序生成）
+              景区参考
               <select id="scenicPreset"></select>
             </label>
+            <button class="wide-field" id="scenicCapture" disabled data-label="定位景区 · 取真实地形|Locate site · Get real terrain">定位景区 · 取真实地形</button>
             <label class="wide-field terrain-preset-strip">
               <span id="terrainPresetStatus">地貌：自定义地形</span>
               <span id="terminalBasinStatus" hidden></span>
@@ -207,7 +209,7 @@
           </div>
           <div class="button-row">
             <button id="applyContinentTemplate">应用大洲模板</button>
-            <button id="applyTerrainPreset">应用地貌预设</button>
+            <button id="applyTerrainPreset" data-label="生成模拟地貌|Generate landform">生成模拟地貌</button>
             <button id="buildTerrain">重建地形</button>
             <button id="applyErosion">应用侵蚀</button>
           </div>
@@ -780,7 +782,14 @@
             <button id="focusMainRiver" disabled>定位主河道</button>
           </div>
           <label class="check-line"><input id="riverHeadAudit" type="checkbox" />远景标出逆能坡河段</label>
+          <button id="evolveBed" data-label="演算河床冲淤|Evolve river bed">演算河床冲淤</button>
           <div class="readout" id="riverDiagnostics" data-i18n-skip></div>
+          <div id="bedPanel" hidden data-i18n-skip>
+            <canvas id="bedRaster"></canvas>
+            <div id="bedKey"></div>
+            <output id="bedSample"></output>
+            <button id="bedCsv" data-label="导出冲淤 CSV|Export bed CSV">导出冲淤 CSV</button>
+          </div>
         </section>
 
         <section class="panel-section" id="drawer-hazards" data-drawer="hazards" role="tabpanel">

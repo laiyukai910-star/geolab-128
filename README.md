@@ -54,7 +54,9 @@ results are not site-specific forecasts.
   threshold or channel flow multiplier. Inspect discharge, estimated width, depth, velocity,
   erosion and deposition. In Hydrology, choose **Focus main river** for a close view, or
   **Highlight rising head in overview** to find reaches that need checking.
-  [How river widths and water levels are estimated](docs/v1-readiness/RIVER_RECONSTRUCTION.md).
+  **Evolve river bed** runs four passes and maps net scour and deposition. The CSV reports
+  signed volumes and area-averaged elevation changes at affected nodes.
+  [How widths, water levels and bed changes are estimated](docs/v1-readiness/RIVER_RECONSTRUCTION.md).
 - **Underground:** Import lithology and groundwater-depth data. Inspect strata, geological
   sections, aquifer indicators, stress and confidence. The cave view is illustrative geometry;
   it does not solve cave flow.
@@ -92,7 +94,11 @@ with flow accumulation selected.
 
 ![Flow accumulation selected in the analysis drawer](media/workspace-flow.jpg)
 
-The scenic presets below use synthetic elevation profiles. They include shared summit levels
+For a real location, select a scenic reference under Terrain, choose **Locate site · Get real
+terrain**, check the footprint, then import the region. The 22 windows are suggested views,
+not surveyed boundaries. Source DEM resolution limits which narrow features can be resolved.
+
+**Generate landform** uses synthetic elevation profiles instead. They include shared summit levels
 for sandstone pillars, wind-aligned dune crests, and a low-relief salt pan. Rivers follow the
 calculated drainage network.
 
