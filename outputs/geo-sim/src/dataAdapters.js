@@ -572,6 +572,8 @@ function makeRasterLayer(value, width, height, Type, meta, sourceName, semanticK
     width: inferred.width,
     height: inferred.height,
     data,
+    nodeRegistered: meta.nodeRegistered === true,
+    ...(meta.sourceFormat === "Terrarium" ? { capture: meta.capture, credits: meta.credits, urls: meta.urls } : {}),
     noData: meta.noData == null ? Number.NaN : Number(meta.noData),
     sourceName,
     boundsKm: meta.boundsKm || meta.bounds_km ? normalizeBounds(meta.boundsKm || meta.bounds_km) : null,

@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { attenuation } from "./waterColumn.js";
 import { MATERIAL_FILTERING_GLSL } from "./materialFiltering.js";
 import { terrainPresetProcessProfile } from "./geoEngine.js";
 
@@ -8,6 +9,9 @@ varying vec4 vGeoSurface;
 varying vec4 vGeoStructure;
 uniform float geoSurfaceEnabled;
 uniform float geoSeaLevel;
+uniform float geoKd;
+uniform float geoSeaTime;
+varying float geoMarine;
 uniform float geoPlayaFloorM;
 uniform float geoVerticalScale;
 // The landform processes the model declares for the current scenario. Each is a weight in 0..1, and a
@@ -93,10 +97,11 @@ vec3 geoPerturbNormal(vec3 n, float height) {
 
 const SURFACE_COLOR = /* glsl */`
 float geoHeight = 0.0;
-float geoRoughness = 0.92;
+// Accumulate the process-specific offsets before applying the material baseline.
+float geoRoughness = 0.0;
 vec3 p = vGeoPositionM;
 float footprint = max(length(dFdx(p)), length(dFdy(p)));
-if (geoSurfaceEnabled > 0.5 && vGeoPositionM.y > geoSeaLevel) {
+if (geoSurfaceEnabled > 0.5 && (geoMarine <= 0.0 || vGeoPositionM.y > geoSeaLevel)) {
   // Joint and bed spacings come from the lithology and bed thickness under this cell, so a
   // sparsely jointed granite and a closely fractured mudstone no longer share one cell size. The
   // fourth byte says which scale the first byte holds: a joint spacing in a rock mass, or an
@@ -349,16 +354,30 @@ if (geoSurfaceEnabled > 0.5 && vGeoPositionM.y > geoSeaLevel) {
   float mineralSpark = smoothstep(0.61, 0.78, particles) * rock;
   float dampPores = wet * (1.0 - smoothstep(0.35, 0.65, grain)) * (1.0 - sealed);
   diffuseColor.rgb *= 1.0 - dampPores * 0.09;
-  geoRoughness = clamp(mix(0.94, 0.79, rock) + (grain - 0.5) * 0.1 - wet * 0.27
+  geoRoughness = clamp(geoRoughness + mix(0.94, 0.79, rock) + (grain - 0.5) * 0.1 - wet * 0.27
     - mineralSpark * 0.12 - dampPores * 0.06, 0.42, 0.99);
 } else if (geoSurfaceEnabled > 0.5) {
   float sediment = geoFilteredNoise(p, 0.18, footprint);
-  float sand = geoFilteredNoise(p + 191.0, 0.008, footprint);
-  float ripple = sin(p.x * 3.8 + geoFilteredNoise(p, 2.2, footprint) * 4.0)
-    * (1.0 - smoothstep(0.2, 1.4, footprint));
-  diffuseColor.rgb *= 0.86 + sediment * 0.22 + ripple * 0.08 + (sand - 0.5) * 0.16;
-  geoHeight = sediment * 0.015 + ripple * 0.018 + sand * 0.0006;
-  geoRoughness = 0.75;
+  float sand = geoFilteredNoise(p + 191.0, 0.032, max(footprint,.010));
+  float warp = geoFilteredNoise(p, 2.2, footprint);
+  float phase = dot(p.xz, geoWind)*17.0 + 7.0*warp + 1.7*sin(dot(p.xz,geoWind.yx)*1.7);
+  float ripple = (sin(phase)+.22*sin(phase*2.0))*(1.0-smoothstep(.8,3.14,fwidth(phase)));
+  float reef = smoothstep(.42,.79, .46*vGeoStructure.w + .4*warp +
+    1.6*(1.0-clamp(geoTrueNormal(vNormal).y,0.0,1.0)));
+  float light = exp(-geoKd*max(0.0,geoSeaLevel-p.y));
+  float gravel = smoothstep(.38,.69,sediment);
+  vec3 bottom = mix(vec3(.51,.44,.29),vec3(.13,.17,.14),reef);
+  bottom *= .8 + .26*gravel + .15*ripple*(1.0-reef) + .2*(sand-.5);
+  // Filter the moving refraction pattern out at regional scale.
+  vec2 uv = p.xz*4.2 + vec2(1.9*warp,2.7*warp);
+  float phaseA=sin(uv.x+geoSeaTime*.77)+sin(uv.y-geoSeaTime*.49);
+  float phaseB=sin(dot(uv,vec2(.71,.94))+.63*geoSeaTime)+cos(uv.y*1.6+.4*phaseA);
+  float caustic=1.0-smoothstep(.0,.24,abs(phaseA+.68*phaseB));
+  caustic*=light*(1.0-smoothstep(.016,.24,footprint));
+  diffuseColor.rgb = mix(diffuseColor.rgb,bottom*vec3(.44,.87,1.07),.22+.65*light)*(.48+.52*light);
+  diffuseColor.rgb *= .94 + .36*caustic;
+  geoHeight = mix(.004*ripple,.018*gravel,reef)+sediment*.003;
+  geoRoughness = mix(.81,.58,reef);
 }
 `;
 
@@ -367,6 +386,8 @@ export function createTerrainSurfaceMaterial() {
   const uniforms = {
     geoSurfaceEnabled: { value: 0 },
     geoSeaLevel: { value: 0 },
+    geoKd: { value: .1 },
+    geoSeaTime: { value: 0 },
     geoPlayaFloorM: { value: -2000 },
     geoVerticalScale: { value: 1 },
     geoProcessA: { value: new THREE.Vector4(0, 0, 0, 0) },
@@ -393,11 +414,12 @@ export function createTerrainSurfaceMaterial() {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\n${VARYINGS}\nattribute vec4 terrainSurface;\nattribute vec4 terrainStructure;`)
+      .replace("#include <common>", `#include <common>\n${VARYINGS}\nattribute vec4 terrainSurface;\nattribute vec4 terrainStructure;\nattribute float marineMask;`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         vec3 geoWorld = (modelMatrix * vec4(position, 1.0)).xyz;
         vGeoPositionM = vec3(geoWorld.x, geoWorld.y / geoVerticalScale, geoWorld.z) * 1000.0;
         vGeoSurface = terrainSurface;
+        geoMarine = marineMask;
         vGeoStructure = terrainStructure;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${VARYINGS}\n${SLOPE_FUNCTIONS}\n${SURFACE_FUNCTIONS}\n${MATERIAL_FILTERING_GLSL}`)
@@ -416,6 +438,7 @@ export function updateTerrainSurfaceMaterial(material, params, viewMode, process
   const uniforms = material.userData.terrainSurface.uniforms;
   uniforms.geoSurfaceEnabled.value = viewMode === "landscape" ? 1 : 0;
   uniforms.geoSeaLevel.value = Number(params?.seaLevel) || 0;
+  uniforms.geoKd.value = attenuation(params);
   uniforms.geoPlayaFloorM.value = playaFloorM ?? -2000;
   uniforms.geoVerticalScale.value = Number(params?.verticalScale) || 1;
   const weight = value => Math.max(0, Math.min(1, Number(value) || 0));

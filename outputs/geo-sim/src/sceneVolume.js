@@ -5,31 +5,35 @@ import { createCaveDisplay, disposeCaveDisplay } from "./caveGeometry.js";
 import { createHabitatAssemblies, sessileHabitatSites } from "./habitatAssemblies.js";
 import { buildTerrainVolume, volumeDisplayConfig, sampleTerrainHeight, underwaterFocus, constrainTerrainCamera } from "./terrainVolume.js";
 import { createSky } from "./skyEnvironment.js";
+import { surfacePlane, marineMask } from "./continuousGrid.js";
+import { attenuation } from "./waterColumn.js";
 
 export function createWaterMaterial(config) {
   const uniforms = { waterLevel: { value: config.seaLevel * config.verticalScale / 1000 },
-    waterVerticalScale: { value: config.verticalScale }, waterTime: { value: 0 } };
+    waterKd: {value: attenuation(config)}, waterVerticalScale: { value: config.verticalScale }, waterTime: { value: 0 } };
   const material = new THREE.MeshStandardMaterial({ color: 0xffffff, metalness: 0, roughness: 0.24,
     transparent: true, opacity: 0.7, depthWrite: false, side: THREE.DoubleSide });
   material.forceSinglePass = true;
   material.userData.waterUniforms = uniforms;
-  material.customProgramCacheKey = () => "geolab-water-volume-v2";
+  material.customProgramCacheKey = () => "geolab-water-volume-v3";
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     const shared = `uniform float waterLevel; uniform float waterVerticalScale; uniform float waterTime;
+      uniform float waterKd; varying float connectedSea;
       varying float waterDepthM; varying vec3 waterWorld;`;
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\n${shared}`)
+      .replace("#include <common>", `#include <common>\n${shared}\nattribute float marineMask;`)
       .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\nobjectNormal = vec3(0.0,1.0,0.0);`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         waterDepthM=(waterLevel-position.y)*1000.0/waterVerticalScale;
+        connectedSea=marineMask;
         transformed.y=waterLevel;
         waterWorld=(modelMatrix*vec4(transformed,1.0)).xyz;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${shared}\n${MATERIAL_FILTERING_GLSL}`)
       .replace("#include <color_fragment>", `#include <color_fragment>
-        if(waterDepthM<=0.0) discard;
-        float attenuation=1.0-exp(-waterDepthM/18.0);
+        if(waterDepthM<=0.0 || connectedSea<=0.0) discard;
+        float attenuation=1.0-exp(-waterDepthM*waterKd*0.6);
         diffuseColor.rgb=mix(vec3(0.10,0.42,0.43),vec3(0.015,0.12,0.20),attenuation);
         vec2 waterP=waterWorld.xz*1000.0;
         float foamPhase=dot(waterP,vec2(0.55,0.37))-waterTime*0.9;
@@ -91,6 +95,7 @@ export class SceneVolume {
     this.model = model;
     this.params = params;
     this.config = volumeDisplayConfig(model, params);
+    this.config.lightAttenuation = attenuation(params);
     const volume = buildTerrainVolume(model, this.config);
     this.baseY = volume.baseY;
     this.plane.constant = this.config.cutX;
@@ -103,8 +108,21 @@ export class SceneVolume {
     this.group.add(sides);
     this.waterSides = sides;
     for (const tile of terrainTiles) {
-      if (tile.mesh.geometry.boundingBox?.min.y >= this.config.seaLevel * this.config.verticalScale / 1000) continue;
+      const geometry = tile.mesh.geometry;
+      const mask = geometry.getAttribute("marineMask") ?? new THREE.Int8BufferAttribute(new Int8Array(geometry.attributes.position.count),1);
+      const stride = (tile.segX ?? model.n-1)+1;
+      let hasSea = false;
+      for (let j=0;j<mask.count;j++) {
+        const i = ((tile.y0??0)+Math.floor(j/stride))*model.n+(tile.x0??0)+j%stride;
+        mask.array[j] = marineMask(model,this.config.seaLevel,i);
+        if (mask.array[j]>0) hasSea = true;
+      }
+      mask.needsUpdate = true;
+      geometry.setAttribute("marineMask",mask);
+      if (!hasSea) continue;
       const water = new THREE.Mesh(tile.mesh.geometry, createWaterMaterial(this.config));
+      const seaClock = tile.mesh.material.userData.terrainSurface?.uniforms.geoSeaTime;
+      if (seaClock) water.material.userData.waterUniforms.waterTime = seaClock;
       water.position.copy(tile.mesh.position);
       water.userData.borrowedTerrainGeometry = true;
       water.name = "sea surface";
@@ -159,7 +177,9 @@ export class SceneVolume {
     const { verticalScale, seaLevel, sizeKm, cutX, mode } = this.config;
     const h = sampleTerrainHeight(this.model, camera.position.x, camera.position.z);
     const submerged = this.waterVisible && h !== null && (mode !== "section" || camera.position.x <= cutX)
-      && camera.position.y < seaLevel * verticalScale / 1000 && camera.position.y > h * verticalScale / 1000;
+      && camera.position.y < seaLevel * verticalScale / 1000 && camera.position.y > h * verticalScale / 1000
+      && surfacePlane(this.model,(camera.position.x/sizeKm+.5)*(this.model.n-1),
+        (camera.position.z/sizeKm+.5)*(this.model.n-1),i=>marineMask(this.model,seaLevel,i))?.elevationM > 0;
     // Build meter-scale organisms only around an immersed camera, never for a regional overview.
     if(submerged&&(!this.habitatFocus||Math.hypot(camera.position.x-this.habitatFocus.x,camera.position.z-this.habitatFocus.z)>Math.max(0.25,sizeKm/(this.model.n-1))*0.5)){
       disposeCaveDisplay(this.habitatDisplay);
@@ -171,13 +191,17 @@ export class SceneVolume {
     this.sky.visible = this.params.sky3DEnabled !== false && !submerged;
     this.sky.material.uniforms.time.value = seconds;
     for (const water of this.waterMeshes) water.material.userData.waterUniforms.waterTime.value = seconds;
-    for(const mesh of this.habitatDisplay?.children||[])mesh.material.userData.organismTime.value=seconds;
+    for(const mesh of this.habitatDisplay?.children||[])if(mesh.material.userData.organismTime)mesh.material.userData.organismTime.value=seconds;
     for(const mesh of this.caveDisplay?.children||[])if(mesh.material?.userData.organismTime)mesh.material.userData.organismTime.value=seconds;
     if (!this.scene.fog) this.scene.fog = new THREE.FogExp2();
     this.scene.fog.color.set(submerged ? 0x19566a : this.sky.visible ? 0xacc4ce : 0x081210);
-    this.scene.fog.density = submerged ? 1 / Math.max(0.01, (seaLevel - h) * verticalScale / 1000 * 3) : 0.035 / sizeKm;
+    this.scene.fog.density = submerged ? Math.min(220,880*this.config.lightAttenuation) : 0.035 / sizeKm;
+    if (submerged) {
+      const depth = seaLevel-camera.position.y*1000/verticalScale;
+      this.scene.fog.color.multiplyScalar(.24+.76*Math.exp(-this.config.lightAttenuation*depth));
+    }
     if (!this.scene.background?.isColor) this.scene.background = new THREE.Color();
-    this.scene.background.set(submerged ? 0x19566a : this.sky.visible ? 0xacc4ce : 0x081210);
+    this.scene.background.copy(this.scene.fog.color);
     this.stats.underwater = submerged;
   }
 

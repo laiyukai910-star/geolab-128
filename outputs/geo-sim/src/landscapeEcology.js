@@ -1,4 +1,5 @@
 import { aquaticContext, aquaticSite, aquaticFit, AQUATIC_PROFILES, WATER_MARINE } from "./aquaticHabitats.js";
+import { waterColumn, benthicCommunity, resourceWeight } from "./waterColumn.js";
 import { ANIMAL_SPECIES, animalLandFit, speciesCellSite } from "./speciesProfiles.js";
 
 const REPRESENTATIVE_ADULT_BODY_MASS_KG = Object.freeze({
@@ -345,12 +346,21 @@ export function buildLandscapeBlockNetwork(model, params = {}, options = {}) {
       if(site){
         block.aquaticAreaKm2[site.environment] += site.areaFraction*cellAreaKm2;
         const sites=block.aquaticSites[site.environment];
-        if(sites.length<32)sites.push(site);
-        else {const slot=Math.floor(deterministic01(i,block.blockId,471)*block.cellCount);if(slot<32)sites[slot]=site;}
+        const seen = ++block.waterSamples[site.environment];
+        const slot = seen <= 32 ? seen-1 : Math.floor(deterministic01(i,block.blockId,471)*seen);
+        if (slot < 32) sites[slot] = site;
       }
     }
   }
 
+  const communities = { coral:0, kelp:0, seagrass:0, pondweed:0 };
+  for (const row of accumulators) for (const sites of Object.values(row.aquaticSites)) {
+    for (const site of sites) {
+      Object.assign(site, waterColumn(model, site, params));
+      site.community = row.imperviousSum / Math.max(1,row.cellCount) > .08 ? null : benthicCommunity(site);
+      if (site.community) communities[site.community]++;
+    }
+  }
   const blocks = accumulators.map((row) => finalizeLandscapeBlock(row, {
     gridSize,
     blockCellSize,
@@ -430,6 +440,7 @@ export function buildLandscapeBlockNetwork(model, params = {}, options = {}) {
   };
   return {
     type: "geolab-landscape-block-network",
+    waterFlags: waterContext.flags,
     schemaVersion: 2,
     method: "area-closed-eight-neighbor-terrain-hydrology-climate-habitat-coupling",
     mapSizeKm: model.sizeKm,
@@ -443,6 +454,7 @@ export function buildLandscapeBlockNetwork(model, params = {}, options = {}) {
     summary: {
       blockCount,
       waterConnectivity: waterContext.diagnostics,
+      sampledBenthicCommunities: communities,
       linkCount: links.length,
       meanConnectivity: round(meanConnectivity, 5),
       meanHabitatQuality: round(meanHabitatQuality, 5),
@@ -1016,6 +1028,7 @@ function guildState(guildId, value) {
 function createBlockAccumulator(blockId, gridSize) {
   return {
     aquaticSites:{freshwater:[],marine:[]}, aquaticAreaKm2:{freshwater:0,marine:0},
+    waterSamples:{freshwater:0,marine:0},
     blockId,
     blockX: blockId % gridSize,
     blockY: Math.floor(blockId / gridSize),
@@ -1211,7 +1224,8 @@ function landscapeLink(a, b, diagonal, linkId) {
 function habitatSuitability(speciesRecord, block, sensitivity) {
   if(speciesRecord.aquaticEnvironment){
     const sites=block.aquaticSites?.[speciesRecord.aquaticEnvironment]||[];
-    return mean(sites,site=>aquaticFit(speciesRecord,site))*clamp01(1-block.disturbancePressure)*clamp01(1-block.meanImpervious);
+    return mean(sites,site=>aquaticFit(speciesRecord,site)*resourceWeight(speciesRecord,site))
+      *clamp01(1-block.disturbancePressure)*clamp01(1-block.meanImpervious);
   }
   if (speciesRecord.scientificName && !animalLandFit(speciesRecord, {
     temperatureC: block.meanTemperatureC, elevationM: block.meanElevationM, landFraction: block.landFraction,

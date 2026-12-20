@@ -875,9 +875,9 @@ export class TerrainRenderer {
       this.controls.target.set(x, y + depthKm * 0.25, z - depthKm);
       this.camera.position.set(x, y + depthKm * 0.65, z);
       if(volume.focus.habitat){
-        const offset=Math.min(depthKm*0.25,0.004);
-        this.controls.target.set(x,y+Math.min(depthKm*0.2,0.001),z);
-        this.camera.position.set(x,y+Math.min(depthKm*0.65,0.006),z+offset);
+        const offset=Math.min(depthKm*0.38,0.0036);
+        this.controls.target.set(x,y+Math.min(depthKm*0.12,0.00042),z);
+        this.camera.position.set(x,y+Math.min(depthKm*0.6,0.00165),z+offset);
       }
     } else if (mode === "section") {
       const targetY = (volume.baseY + terrainCameraFocusY(this.model, this.params)) * 0.5;

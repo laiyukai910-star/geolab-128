@@ -28,9 +28,15 @@ results are not site-specific forecasts.
 
 - **Map:** Choose a 4-512 km square area and a 128²-4096² grid. Start with a continental,
   landform or generated scenic reference, or import a DEM. Change relief, uplift and sea level;
-  compare elevation,
-  slope, curvature and roughness maps. The default 128 km / 256² grid has about 502 m between
+  compare elevation, slope, curvature and roughness maps. The default 128 km / 256² grid has about 502 m between
   samples.
+- **Terrain capture:** In Data, set the centre and extent, then choose **Fetch relief**. Drag
+  a square on the preview to zoom in. **Apply terrain** sets the extent, latitude, DEM weight
+  (100%) and sea level (0 m). **Save DEM** writes a JSON file for offline import. Fetching
+  [Mapzen elevation tiles](https://registry.opendata.aws/terrain-tiles/) requires a connection;
+  [source credits](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) vary by region.
+  Capture uses a local square approximation, up to 1024 samples per side, within ±78° latitude
+  and without crossing the date line. Resampling to a finer simulation grid adds no observations.
 - **Weather:** Set temperature, precipitation, humidity and wind, or import meteorological data.
   View temperature, rainfall, wind, evapotranspiration and water-balance layers.
 - **Rivers:** Change the channel threshold and hydrological settings. Inspect flow accumulation,
@@ -39,9 +45,16 @@ results are not site-specific forecasts.
 - **Underground:** Import lithology and groundwater-depth data. Inspect strata, geological
   sections, aquifer indicators, stress and confidence. The cave view is illustrative geometry;
   it does not solve cave flow.
+- **Surface and subsurface probe:** In Layers, move over the analysis map and set a depth below
+  ground. The JSON export includes the full column and map-wide measurements. Surface area and
+  sea volume use the unexaggerated triangles, clipped at sea level. Column properties interpolate
+  within each model layer; rock type comes from the nearest column. Drawn contacts are smoothed
+  for display, not surveyed boundaries.
 - **Ecology:** Edit land-cover patches, vegetation and habitat settings. View canopy, biomass,
   habitat and connectivity layers. Configure wildlife releases and inspect freshwater and marine
-  habitat separately.
+  habitat separately. Light at the bed is estimated as `exp(-Kd × depth)`. Salinity, sediment,
+  flow, substrate and an air-temperature proxy screen potential habitats. Counts are sampled
+  locations, not abundance or species observations.
 - **Facilities:** Select an area and place housing, transport, public-service, industrial,
   energy or water facilities. Search, edit and remove individual placements; inspect suitability,
   footprints and demand indicators.

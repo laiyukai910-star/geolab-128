@@ -1,4 +1,8 @@
 import { updateAnalysisLegend } from "./analysisLegend.js";
+import { bindTerrainCapture, capturePlan } from "./terrainCapture.js";
+import { probeColumn, measureTerrain } from "./continuousGrid.js";
+import { attenuation } from "./waterColumn.js";
+import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
 import {
   CLIMATES,
   applyBrush,
@@ -138,6 +142,8 @@ const ids = [
   "subsurfaceDisplayScale",
   "sky3DEnabled",
   "water3DEnabled",
+  "lightAttenuation",
+  "seaSalinityPSU",
   "wind3DEnabled",
   "grid3DEnabled",
   "continentTemplate",
@@ -838,6 +844,24 @@ function bindUi() {
   document.getElementById("applyErosion").addEventListener("click", applyErosion);
   document.getElementById("resetCamera").addEventListener("click", () => renderer.resetCamera());
   document.getElementById("loadDataLayers").addEventListener("click", loadExternalDataLayers);
+  bindTerrainCapture(grid => applyDataBundle(mergeLayerBundle(uploadedLayers,
+    readLayerObject(grid, "dem", "Mapzen-Terrarium.json")), true), download);
+  document.getElementById("columnProbe").addEventListener("toggle", updateColumnProbe);
+  document.getElementById("probeDepth").addEventListener("input", updateColumnProbe);
+  window.addEventListener("geolab:localechange", updateColumnProbe);
+  window.addEventListener("geolab:localechange", updateBenthicReadout);
+  document.getElementById("saveColumn").addEventListener("click", () => {
+    if (!model?.subsurface) return;
+    const {gx,gy} = probeLocation();
+    const edges = model.subsurface.depthEdgesM;
+    const rows = Array.from({length: model.subsurface.layerCount}, (_,i) =>
+      probeColumn(model,gx,gy,(edges[i]+edges[i+1])/2));
+    download("geolab-column.json", "application/json", JSON.stringify({
+      xKm:gx*model.cellSizeKm, yKm:gy*model.cellSizeKm, gridN:model.subsurface.gridN,
+      coordinates:model.spatialContext, method:"TIN surface, bilinear layer properties, nearest lithology",
+      terrain:terrainMeasurement(), rows
+    }, null, 2));
+  });
   document.getElementById("buildAcquisitionPlan").addEventListener("click", buildCurrentAcquisitionPlan);
   document.getElementById("exportAcquisitionPlan").addEventListener("click", exportAcquisitionPlan);
   document.getElementById("checkAcquisitionSources").addEventListener("click", checkAcquisitionSources);
@@ -917,6 +941,8 @@ function bindUi() {
 
   [
     "seaLevel",
+    "lightAttenuation",
+    "seaSalinityPSU",
     "windDirection",
     "windSpeed",
     "baseTemperature",
@@ -1223,6 +1249,30 @@ function refreshRenderDetailControls() {
   renderer?.updateDetailQualityOptions?.(params, viewMode?.value || "elevation");
 }
 
+async function applyDataBundle(bundle, useCapture) {
+  const a = useCapture && bundle.dem?.capture;
+  if (a) {
+    const plan = capturePlan(a, bundle.dem.width);
+    if (!plan.bounds.every((value,i)=>Math.abs(value-bundle.dem.bounds[i])<1e-8) ||
+        bundle.dem.width !== bundle.dem.height || !bundle.dem.nodeRegistered) throw new Error("Invalid terrain extent");
+    if (!Array.from(ui.mapSizeKm.options).some(opt=>Number(opt.value)===a.sizeKm)) {
+      ui.mapSizeKm.querySelector("[data-captured]")?.remove();
+      const opt = new Option(a.sizeKm+" km × "+a.sizeKm+" km",String(a.sizeKm));
+      opt.dataset.captured = "";
+      ui.mapSizeKm.add(opt);
+    }
+    writeAoi({...readAoi(),lat:a.lat,lon:a.lon,sizeKm:a.sizeKm});
+    ui.latitude.value = String(a.lat);
+    ui.seaLevel.value = "0";
+    ui.externalDataWeight.value = "1";
+    clearInfrastructureRegionSelection();
+  }
+  uploadedLayers = bundle;
+  rebuildExternalLayerBundle();
+  dataStatus.textContent = summarizeLayerBundle(externalLayers);
+  await rebuildTerrain();
+}
+
 async function loadExternalDataLayers() {
   const specs = [
     ["demFile", "dem"],
@@ -1240,11 +1290,12 @@ async function loadExternalDataLayers() {
   try {
     setStatus("读取真实数据层");
     let loaded = 0;
+    let pending = uploadedLayers;
     for (const [id, role] of specs) {
       const files = Array.from(document.getElementById(id).files || []);
       for (const file of files) {
         const parsed = await readLayerFile(file, role);
-        uploadedLayers = mergeLayerBundle(uploadedLayers, parsed);
+        pending = mergeLayerBundle(pending, parsed);
         loaded += 1;
       }
     }
@@ -1252,9 +1303,7 @@ async function loadExternalDataLayers() {
       setStatus("未选择数据文件");
       return;
     }
-    rebuildExternalLayerBundle();
-    dataStatus.textContent = summarizeLayerBundle(externalLayers);
-    await rebuildTerrain();
+    await applyDataBundle(pending,pending.dem !== uploadedLayers?.dem);
   } catch (error) {
     console.error(error);
     setStatus(`数据读取失败: ${error.message}`);
@@ -2741,17 +2790,62 @@ function paintAt(event) {
   scheduleRun();
 }
 
+function probeLocation() {
+  const end = model.n-1;
+  return {gx:clamp(lastPointerGrid?.gx ?? end/2,0,end), gy:clamp(lastPointerGrid?.gy ?? end/2,0,end)};
+}
+
+// Defer the full face integral until the panel is opened, never repeat it on pointer movement.
+let measurement;
+function terrainMeasurement() {
+  const level = Number(params.seaLevel) || 0;
+  if (measurement?.height !== model.height || measurement?.stamp !== model.brushStamp ||
+      measurement?.network !== model.landscapeNetwork || measurement?.level !== level) {
+    measurement = {height:model.height,stamp:model.brushStamp,network:model.landscapeNetwork,
+      level, result:measureTerrain(model,level)};
+  }
+  return measurement.result;
+}
+
+function updateColumnProbe() {
+  if (!model || !document.getElementById("columnProbe").open) return;
+  const {gx,gy} = probeLocation();
+  const p = probeColumn(model,gx,gy,document.getElementById("probeDepth").valueAsNumber);
+  const zh = globalThis.__geoLabLocale?.locale === "zh-CN";
+  const f = (x,k=1) => Number.isFinite(x) ? x.toFixed(k) : "—";
+  const pct = x => x == null ? "—" : f(x*100)+"%";
+  const area = terrainMeasurement();
+  const rows = [`${zh?"水平面积":"Plan"} ${f(area.planKm2,2)} km² · ${zh?"坡面":"Surface"} ${f(area.surfaceKm2,2)} km²`,
+    `${zh?"海域":"Sea"} ${f(area.marineKm2,3)} km² · ${zh?"海床":"Seabed"} ${f(area.seabedKm2,3)} km² · ${f(area.marineVolumeM3/1e9,5)} km³`,
+    `X ${f(gx*model.cellSizeKm,3)} km · Y ${f(gy*model.cellSizeKm,3)} km`];
+  if (p) rows.push(`TIN · ${f(p.elevationM)} m · ${f(p.slopeDeg)}° · ${zh?"坡向":"Aspect"} ${f(p.aspectDeg)}°`);
+  if (p?.layer != null) {
+    const rock = SUBSURFACE_LITHOLOGY[p.lithology];
+    rows.push(`${zh?"层":"Layer"} ${p.layer+1} · ${f(p.topM)}–${f(p.bottomM)} m · ${zh?rock?.name:rock?.code}`,
+      `${zh?"水位埋深":"Water table"} ${f(p.waterTableM)} m · ${zh?"基岩埋深":"Bedrock"} ${f(p.bedrockM)} m`,
+      `${zh?"孔隙率":"Porosity"} ${pct(p.porosity)} · ${zh?"饱和度":"Saturation"} ${pct(p.saturation)}`,
+      `${zh?"孔压":"Pore pressure"} ${f(p.pressureKpa)} kPa · ${f(p.temperatureC)} °C · ${f(p.permeabilityMmHr,3)} mm/h`,
+      `${zh?"观测支持":"Observation support"} ${pct(p.observedSupport)}`);
+  } else rows.push(zh?"超出地下模型范围":"Outside modelled depth");
+  document.getElementById("probeResult").replaceChildren(...rows.map(row=>{
+    const line = document.createElement("div");
+    line.textContent = row;
+    return line;
+  }));
+}
+
 function updateReadout(event) {
   if (!model) return;
   const { gx, gy } = pointerToGrid(event);
   lastPointerGrid = { gx, gy };
+  updateColumnProbe();
   const cell = getCell(model, gx, gy);
   const sample = sampleModel(gx, gy);
   const geo = localKmToWgs84(sample.xKm, sample.yKm);
   const ecology = landscapeCellContext(gx, gy);
   cellReadout.innerHTML = [
     `x ${format(sample.xKm, 3)} km · y ${format(sample.yKm, 3)} km · ${format(geo.lat, 5)}, ${format(geo.lon, 5)}`,
-    `${Math.round(sample.elevation)} m · 坡度 ${format(sample.slope, 1)}° · 坡向 ${format(sample.aspect, 0)}° · ${cell.climate.code} ${cell.climate.name}`,
+    `${Math.round(sample.elevation)} m · 坡度 ${format(sample.slope, 1)}° · 坡向 ${sample.aspect == null ? "—" : format(sample.aspect, 0)+"°"} · ${cell.climate.code} ${cell.climate.name}`,
     `${Math.round(sample.precipitation)} mm/yr · ${format(sample.temperature, 1)} °C · 风 ${format(sample.windSpeed, 1)} m/s @ ${format(sample.windDirection, 0)}°`,
     `数据可信 ${format(cell.dataConfidence?.observedSupport || 0, 2)} · 来源 ${cell.dataConfidence?.sourceCount || 0} · ${cell.dataConfidence?.sources?.join("/") || "推断"} · 自定义 ${format(cell.dataConfidence?.customizedSupport || 0, 2)}`,
     cell.observedBathymetryDepthM !== null ? `导入海底水深 ${format(cell.observedBathymetryDepthM, 1)} m` : "",
@@ -3061,14 +3155,15 @@ function drawMagnifier(gx, gy) {
 }
 
 function sampleModel(gx, gy) {
+  const plane = probeColumn(model,gx,gy,0);
   const xKm = gx * model.cellSizeKm;
   const yKm = gy * model.cellSizeKm;
   return {
     xKm,
     yKm,
-    elevation: sampleArray(model.height, gx, gy),
-    slope: sampleArray(model.slope, gx, gy),
-    aspect: sampleAngle(model.aspect, gx, gy),
+    elevation: plane.elevationM,
+    slope: plane.slopeDeg,
+    aspect: plane.aspectDeg,
     curvature: sampleArray(model.terrainDiagnostics?.curvature, gx, gy),
     tpi: sampleArray(model.terrainDiagnostics?.tpi, gx, gy),
     roughness: sampleArray(model.terrainDiagnostics?.roughness, gx, gy),
@@ -3137,12 +3232,14 @@ function sampleAngle(array, gx, gy) {
 }
 
 function localKmToWgs84(xKm, yKm) {
-  aoi = readAoi();
-  const half = Number(aoi.sizeKm || model.sizeKm) / 2;
+  // The data drawer can be previewing a different square than the active model.
+  const lat0 = model.spatialContext?.centerLat ?? params.aoi.lat;
+  const lon0 = model.spatialContext?.centerLon ?? params.aoi.lon;
+  const half = model.sizeKm / 2;
   const northKm = half - yKm;
   const eastKm = xKm - half;
-  const lat = Number(aoi.lat) + northKm / 110.574;
-  const lon = Number(aoi.lon) + eastKm / (111.32 * Math.max(0.2, Math.cos((Number(aoi.lat) * Math.PI) / 180)));
+  const lat = lat0 + northKm / 110.574;
+  const lon = lon0 + eastKm / (111.32 * Math.max(0.2, Math.cos((lat0 * Math.PI) / 180)));
   return { lat, lon };
 }
 
@@ -3156,8 +3253,22 @@ function pointerToGrid(event) {
   };
 }
 
+function updateBenthicReadout() {
+  const output = document.getElementById("benthicReadout");
+  const counts = model?.landscapeNetwork?.summary?.sampledBenthicCommunities;
+  if (!counts) { output.textContent=""; return; }
+  const zh = globalThis.__geoLabLocale?.locale === "zh-CN";
+  const depth = (Math.log(100)/attenuation({lightAttenuation:ui.lightAttenuation.value})).toFixed(1);
+  output.textContent = zh
+    ? `海水 1% 光深 ${depth} m · 适生样点：珊瑚 ${counts.coral}，海带 ${counts.kelp}，海草 ${counts.seagrass}，眼子菜 ${counts.pondweed}`
+    : `Marine 1% light depth ${depth} m · Suitable samples: coral ${counts.coral}, kelp ${counts.kelp}, seagrass ${counts.seagrass}, pondweed ${counts.pondweed}`;
+}
+
 function updateMetrics() {
   if (!model) return;
+  measurement = null;
+  updateColumnProbe();
+  updateBenthicReadout();
   rustBackendModelRevision += 1;
   const stats = model.stats;
   if (typeof globalThis !== "undefined") globalThis.__geoLabModelStats = stats;
@@ -3770,6 +3881,8 @@ function readParams() {
     subsurfaceDisplayScale: clamp(Number(ui.subsurfaceDisplayScale?.value ?? 20), 1, 100),
     sky3DEnabled: ui.sky3DEnabled?.checked !== false,
     water3DEnabled: ui.water3DEnabled?.checked !== false,
+    lightAttenuation: clamp(Number(ui.lightAttenuation.value),.02,2),
+    seaSalinityPSU: clamp(Number(ui.seaSalinityPSU.value),0,45),
     wind3DEnabled: ui.wind3DEnabled?.checked === true,
     grid3DEnabled: ui.grid3DEnabled?.checked === true,
     ecosystem3DEnabled: ui.ecosystem3DEnabled?.checked !== false,

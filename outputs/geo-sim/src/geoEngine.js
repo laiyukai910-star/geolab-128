@@ -1,5 +1,6 @@
 import { parameterLayerColor, parameterLayerLegend, PARAMETER_LAYERS } from "./parameterLayers.js";
 import { LEGACY_LAYER_KEYS } from "./layerKeys.js";
+import { nodeAreaFactor } from "./continuousGrid.js";
 import { naturalTerrainColor } from "./terrainAppearance.js";
 import { SUBSURFACE_LITHOLOGY as LITHOLOGY_REFERENCE } from "./lithologyTable.js";
 import { solveRectangularNormalDepth } from "./channelHydraulics.js";
@@ -5223,7 +5224,8 @@ export function buildSubsurfaceCubeLedger(model, params = {}, options = {}) {
       const riskId = volume.riskClassCode?.[voxelIndex] ?? 0;
       const materialClass = SUBSURFACE_MATERIAL_CLASSES[materialId] || SUBSURFACE_MATERIAL_CLASSES[0];
       const riskClass = SUBSURFACE_RISK_CLASSES[riskId] || SUBSURFACE_RISK_CLASSES[0];
-      const grossVolumeM3 = volume.voxelGrossVolumeM3?.[voxelIndex] ?? thicknessM * cellAreaM2;
+      const grossVolumeM3 = volume.voxelGrossVolumeM3?.[voxelIndex] ??
+        thicknessM * cellAreaM2 * nodeAreaFactor(columnIndex, volume.gridN);
       const porosity = clamp(volume.porosity?.[voxelIndex] ?? lithology.porosity ?? 0, 0, 0.9);
       const saturation = clamp(volume.groundwaterSaturation?.[voxelIndex] ?? 0, 0, 1);
       const poreVolumeM3 = volume.voxelPoreVolumeM3?.[voxelIndex] ?? grossVolumeM3 * porosity;
@@ -7736,17 +7738,17 @@ function csvValue(value) {
 }
 
 function createHeightField(n, params) {
-  const procedural = generateTerrain(n, params);
   const externalDem = params.externalLayers?.dem
-    ? resampleRaster(params.externalLayers.dem, n, Number.NaN, true, params.targetBounds, params.spatialContext)
+    ? resampleRaster(params.externalLayers.dem, n, Number.NaN, "continuous", params.targetBounds, params.spatialContext)
     : null;
   const bathymetryDepth = params.externalLayers?.bathymetryDepth
     ? resampleRaster(params.externalLayers.bathymetryDepth, n, Number.NaN, "continuous", params.targetBounds, params.spatialContext, false)
     : null;
-  if (!externalDem && !bathymetryDepth) return procedural;
-
-  const height = new Float32Array(procedural.length);
   const weight = clamp(Number(params.externalDataWeight ?? 1), 0, 1);
+  if (weight === 1 && externalDem && !bathymetryDepth && externalDem.every(Number.isFinite)) return externalDem;
+  const procedural = generateTerrain(n, params);
+  if (!externalDem && !bathymetryDepth) return procedural;
+  const height = new Float32Array(procedural.length);
   const seaLevel = Number(params.seaLevel) || 0;
   for (let i = 0; i < height.length; i += 1) {
     const dem = externalDem?.[i];
@@ -18860,6 +18862,7 @@ function computeSubsurfaceVolume(model, params = {}) {
       const sx = gridToSurfaceIndex(gx, gridN, surfaceN);
       const sourceIndex = sy * surfaceN + sx;
       const columnIndex = gy * gridN + gx;
+      const columnAreaM2 = cellAreaM2 * nodeAreaFactor(columnIndex, gridN);
       const elevation = model.height[sourceIndex] || 0;
       const slopeNorm = clamp((model.slope?.[sourceIndex] ?? 0) / 45, 0, 1);
       const wetnessNorm = clamp((model.wetnessIndex?.[sourceIndex] ?? 0) / 13, 0, 1);
@@ -19060,7 +19063,7 @@ function computeSubsurfaceVolume(model, params = {}) {
           0,
           1
         );
-        const grossVolumeM3 = thickness * cellAreaM2;
+        const grossVolumeM3 = thickness * columnAreaM2;
         const poreVolumeM3 = layerPorosity * grossVolumeM3;
         const solidVolumeM3 = Math.max(0, grossVolumeM3 - poreVolumeM3);
         const waterVolumeM3 = poreVolumeM3 * saturation;
@@ -19101,7 +19104,7 @@ function computeSubsurfaceVolume(model, params = {}) {
         columnEngineeringRiskWeighted += voxelRisk * voxelWeightM3;
         columnWeightM3 += voxelWeightM3;
         columnAquiferVolume += aquifer > 0.28 ? storageM3 : 0;
-        if (voxelRisk > 0.62) columnHighRiskVolume += thickness * cellAreaM2;
+        if (voxelRisk > 0.62) columnHighRiskVolume += grossVolumeM3;
         if (voxelRisk > columnDominantRiskScore) {
           columnDominantRiskScore = voxelRisk;
           columnDominantRisk = riskClass;
@@ -19116,7 +19119,7 @@ function computeSubsurfaceVolume(model, params = {}) {
         groundwaterVolumeM3 += waterVolumeM3;
         unsaturatedVoidVolumeM3 += airVoidVolumeM3;
         saturatedAquiferVolumeM3 += aquifer > 0.28 ? storageM3 : 0;
-        if (voxelRisk > 0.62) highEngineeringRiskVolumeM3 += thickness * cellAreaM2;
+        if (voxelRisk > 0.62) highEngineeringRiskVolumeM3 += grossVolumeM3;
         if (columnControl || observedInterval) calibratedVoxelCount += 1;
         if (observedSupport > 0.72) highConfidenceVoxelCount += 1;
 
@@ -19160,7 +19163,7 @@ function computeSubsurfaceVolume(model, params = {}) {
       meanFractureRisk += fractureRiskColumn;
       meanLiquefactionRisk += liquefactionRisk;
       meanStorageMm += storageMm;
-      totalGroundwaterStorageM3 += (storageMm / 1000) * cellAreaM2;
+      totalGroundwaterStorageM3 += (storageMm / 1000) * columnAreaM2;
       if (elevation <= Number(params.seaLevel)) {
         columnAquiferPotential[columnIndex] = clamp(columnAquiferPotential[columnIndex] + 0.1, 0, 1);
       }
@@ -19221,6 +19224,7 @@ function computeSubsurfaceVolume(model, params = {}) {
     cubeGeometry: {
       widthM: cubeWidthM,
       areaM2: cellAreaM2,
+      areaConvention: "node-centred; half area on edges and quarter area at corners",
       heightByLayerM: Array.from({ length: layerCount }, (_, layer) => depthEdgesM[layer + 1] - depthEdgesM[layer])
     },
     externalControl: externalControlStats,
@@ -20473,7 +20477,7 @@ function resampleRaster(layer, n, fallback, mode = "bilinear", targetBounds = [0
   const sourceCellSizeM = boundsCellSizeM(layerBounds, layer.width, layer.height);
   const targetCellSizeM = boundsCellSizeM(targetBounds, n, n);
   const sourceToTargetRatio = sourceCellSizeM?.mean && targetCellSizeM?.mean ? sourceCellSizeM.mean / targetCellSizeM.mean : 1;
-  const useWindow = sourceToTargetRatio < 0.85;
+  const useWindow = !layer.nodeRegistered && sourceToTargetRatio < 0.85;
   const actualMode =
     requestedMode === "majority" ? (useWindow ? "window-majority" : "nearest") :
     requestedMode === "continuous" ? (useWindow ? "window-average" : "bilinear") :
@@ -20496,9 +20500,9 @@ function resampleRaster(layer, n, fallback, mode = "bilinear", targetBounds = [0
           actualMode === "window-circular-mean" ? sampleWindowCircularMean(layer, x0, y0, x1, y1, layerBounds, fallback) :
           sampleWindowAverage(layer, x0, y0, x1, y1, layerBounds, fallback);
       } else {
-        const gy = ty0 + ((y + 0.5) / n) * (ty1 - ty0);
+        const gy = ty0 + (layer.nodeRegistered ? y / (n-1) : (y + .5) / n) * (ty1 - ty0);
         const sy = ldy === 0 ? Number.NaN : ((gy - ly0) / ldy) * (layer.height - 1);
-        const gx = tx0 + ((x + 0.5) / n) * (tx1 - tx0);
+        const gx = tx0 + (layer.nodeRegistered ? x / (n-1) : (x + .5) / n) * (tx1 - tx0);
         const sx = ldx === 0 ? Number.NaN : ((gx - lx0) / ldx) * (layer.width - 1);
         out[index] =
           actualMode === "circular-bilinear" ? sampleCircularBilinear(layer, sx, sy, fallback) :
@@ -20539,6 +20543,12 @@ function sampleNearest(layer, x, y, fallback) {
 }
 
 function sampleBilinear(layer, x, y, fallback) {
+  if (layer.nodeRegistered) {
+    if (Math.abs(x) < 1e-7) x = 0;
+    if (Math.abs(y) < 1e-7) y = 0;
+    if (Math.abs(x-layer.width+1) < 1e-7) x = layer.width-1;
+    if (Math.abs(y-layer.height+1) < 1e-7) y = layer.height-1;
+  }
   if (!Number.isFinite(x) || !Number.isFinite(y) || x < 0 || y < 0 || x > layer.width - 1 || y > layer.height - 1) {
     return fallback;
   }

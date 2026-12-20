@@ -578,7 +578,7 @@ export function createOrganismMaterial(kind) {
       :kind==="jelly"?"transformed.xz*=1.0+sin(organismTime*2.0)*0.035;transformed.y+=sin(organismTime*2.0+position.y*7.0)*0.016;"
       :kind==="octopus"?"transformed.y+=sin(organismTime*1.4+position.x*5.0+position.z*4.0)*0.018*(1.0-smoothstep(0.02,0.15,position.y));"
       :kind==="bat"?"transformed.z+=sin(organismTime*4.0)*abs(position.x)*0.12;"
-      :["kelp","fern"].includes(kind)?"transformed.x+=sin(organismTime*0.8+position.y*3.0)*position.y*0.025;":"";
+      :["kelp","fern","seagrass"].includes(kind)?"transformed.x+=sin(organismTime*0.8+position.y*3.0)*position.y*0.025;":"";
     shader.vertexShader=shader.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>\nanatomyPoint=position;${motion}`);
     shader.fragmentShader=shader.fragmentShader.replace("#include <common>",`#include <common>
       varying vec3 anatomyPoint;

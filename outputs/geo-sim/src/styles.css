@@ -904,6 +904,27 @@ input[type="range"] {
 .analysis-legend-label { overflow-wrap: anywhere; }
 .analysis-legend-note { margin: 6px 0 0; color: var(--muted); overflow-wrap: anywhere; }
 
+#terrainPreview:not([hidden]) {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  margin: 8px 0;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+#captureStatus, .terrain-source, #columnProbe, #benthicReadout {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+#columnProbe summary {
+  padding: 8px 0;
+  cursor: pointer;
+}
+
 #analysisCanvas {
   display: block;
   width: 100%;

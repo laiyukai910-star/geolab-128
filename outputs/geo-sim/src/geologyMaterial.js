@@ -21,12 +21,14 @@ export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacin
     }
     shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>
       attribute float stratumDepth; varying vec3 rockCoord; varying vec3 rockPosition;
+      attribute float tableDepth; varying float rockTableM;
       ${profile ? "attribute vec2 stratumUv; varying vec2 rockProfileUv;" : ""}`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
+        rockTableM = tableDepth;
         rockPosition = position; rockCoord = vec3(position.x*1000.0,-stratumDepth,position.z*1000.0);
         ${profile ? "rockProfileUv = stratumUv;" : ""}`);
     shader.fragmentShader = shader.fragmentShader.replace("#include <common>", `#include <common>
-      varying vec3 rockCoord; varying vec3 rockPosition;
+      varying vec3 rockCoord; varying vec3 rockPosition; varying float rockTableM;
       ${MATERIAL_FILTERING_GLSL}
       ${profile ? `
       varying vec2 rockProfileUv;
@@ -59,7 +61,12 @@ export function createGeologyMaterial(cave=null,inspectionFill=0.8,beddingSpacin
           tone=mix(tone,nextContact.rgb,smoothstep(-aa,aa,distanceToContact));
           contact=nextContact;
         }
-        return tone;
+        float relativeDepth=-rockCoord.y-rockTableM;
+        float feather=max(.2,fwidth(relativeDepth));
+        float supported=step(0.0,rockTableM)*step(-rockCoord.y,contact.a);
+        float saturated=smoothstep(-feather,feather,relativeDepth)*supported;
+        float waterline=(1.0-smoothstep(0.0,1.7*feather,abs(relativeDepth)))*supported;
+        return tone*mix(vec3(1.0),vec3(.62,.82,.93),saturated)+waterline*vec3(.015,.065,.075);
       }` : ""}
       ${cave?caveFieldGLSL(cave):""}
       float rockHash(vec3 p){p=fract(p*0.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);}

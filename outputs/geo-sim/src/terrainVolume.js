@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { sampleTerrainHeight, probeColumn } from "./continuousGrid.js";
+import { WATER_MARINE } from "./aquaticHabitats.js";
+export { terrainMainDiagonal, sampleTerrainHeight } from "./continuousGrid.js";
 import { caveContains } from "./caveField.js";
 import { lithologyDisplayColor, unclassifiedDisplayColor, wetRockDisplayColor, stratigraphicProfile, cavePassagePlan, columnDepthEdgesM } from "./geoLithology.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
@@ -164,7 +167,7 @@ function buildStratumProfile(model, config) {
       : side === 2 ? [(1 - t) * config.cutIndex, end] : [0, (1 - t) * end];
     const edges = sampleEdges(x, y);
     for (let layer = 0; layer < layerCount; layer++) {
-      const tone = sampleStratumColor(model, x, y, layer).lerp(layerTones[layer], 0.92);
+      const tone = sampleStratumColor(model, x, y, layer).lerp(layerTones[layer], 0.38);
       const offset = ((side * layerCount + layer) * width + column) * 4;
       data.set([tone.r, tone.g, tone.b, edges[layer + 1]], offset);
     }
@@ -179,13 +182,14 @@ function buildStratumProfile(model, config) {
 }
 
 function geometryBuilder() {
-  const positions = [], colors = [], indices = [], depths = [], profileUvs = [];
+  const positions = [], colors = [], indices = [], depths = [], profileUvs = [], waterTables = [];
   return {
-    polygon(points, tones, depthValues = [], profileValues = []) {
+    polygon(points, tones, depthValues = [], profileValues = [], tableValues = []) {
       const start = positions.length / 3;
       points.forEach((point, i) => {
         positions.push(...point); colors.push(tones[i].r, tones[i].g, tones[i].b);
         depths.push(depthValues[i] || 0); profileUvs.push(...(profileValues[i] || [0, -1]));
+        waterTables.push(tableValues[i] ?? -1);
       });
       for (let i = 1; i < points.length - 1; i++) indices.push(start, start + i, start + i + 1);
     },
@@ -195,6 +199,7 @@ function geometryBuilder() {
       geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
       geometry.setAttribute("stratumDepth", new THREE.Float32BufferAttribute(depths, 1));
       geometry.setAttribute("stratumUv", new THREE.Float32BufferAttribute(profileUvs, 2));
+      geometry.setAttribute("tableDepth", new THREE.Float32BufferAttribute(waterTables, 1));
       geometry.setIndex(indices);
       geometry.computeVertexNormals();
       geometry.computeBoundingBox();
@@ -236,6 +241,8 @@ export function buildTerrainVolume(model, config) {
   const seaY = seaLevel * verticalScale / 1000;
   const waterTop = new THREE.Color(0x5fa6b3), waterBottom = new THREE.Color(0x145064);
   const wallTone = profile ? new THREE.Color(1, 1, 1) : unknown;
+  const tables = model.subsurface?.columnWaterTableDepthM
+    ? rim.map(i=>probeColumn(model,i%n,Math.floor(i/n),0)?.waterTableM) : [];
   for (let r = 0; r < rim.length; r++) {
     const ia = rim[r], ib = rim[(r + 1) % rim.length];
     const a = point(ia), b = point(ib);
@@ -248,9 +255,11 @@ export function buildTerrainVolume(model, config) {
     solid.polygon([a, b, [b[0], baseY, b[2]], [a[0], baseY, a[2]]],
       [wallTone, wallTone, wallTone, wallTone],
       [0, 0, (b[1] - baseY) * 1000 / (depthScale * verticalScale), (a[1] - baseY) * 1000 / (depthScale * verticalScale)],
-      [uv(ax, ay), uv(bx, by), uv(bx, by), uv(ax, ay)]);
+      [uv(ax, ay), uv(bx, by), uv(bx, by), uv(ax, ay)],
+      [tables[r],tables[(r+1)%rim.length],tables[(r+1)%rim.length],tables[r]]);
     solid.polygon([[(config.cutX - sizeKm / 2) / 2, baseY, 0], [a[0], baseY, a[2]], [b[0], baseY, b[2]]], [unknown, unknown, unknown]);
-    if (a[1] < seaY || b[1] < seaY) {
+    const flags = model.landscapeNetwork?.waterFlags;
+    if ((!flags || ((flags[ia] | flags[ib]) & WATER_MARINE)) && (a[1] < seaY || b[1] < seaY)) {
       let wa = a, wb = b;
       if (a[1] >= seaY || b[1] >= seaY) {
         const t = (seaY - a[1]) / (b[1] - a[1]);
@@ -261,26 +270,6 @@ export function buildTerrainVolume(model, config) {
     }
   }
   return { solid: solid.finish(), waterSides: water.finish(), profile, baseY, boundarySamples: rim.length, modeledLayerCount: profile?.layerCount || 0 };
-}
-
-// Preserve the lower saddle diagonal instead of inserting a ridge across it.
-// Rendering and collision/water sampling must use the same reconstruction.
-export function terrainMainDiagonal(height, i, n) {
-  return height[i] + height[i + n + 1] < height[i + 1] + height[i + n];
-}
-
-export function sampleTerrainHeight(model, xKm, zKm) {
-  const sizeKm = Number(model.sizeKm) || 128, n = model.n;
-  const gx = (xKm / sizeKm + 0.5) * (n - 1), gy = (zKm / sizeKm + 0.5) * (n - 1);
-  if (gx < 0 || gy < 0 || gx > n - 1 || gy > n - 1) return null;
-  const x = Math.min(n - 2, Math.floor(gx)), y = Math.min(n - 2, Math.floor(gy));
-  const fx = gx - x, fy = gy - y, i = y * n + x, h = model.height;
-  if (terrainMainDiagonal(h, i, n)) {
-    return fy <= fx ? h[i] + fx * (h[i + 1] - h[i]) + fy * (h[i + n + 1] - h[i + 1])
-      : h[i] + fy * (h[i + n] - h[i]) + fx * (h[i + n + 1] - h[i + n]);
-  }
-  return fx + fy <= 1 ? h[i] + fx * (h[i + 1] - h[i]) + fy * (h[i + n] - h[i])
-    : h[i + n + 1] + (1 - fx) * (h[i + n] - h[i + n + 1]) + (1 - fy) * (h[i + 1] - h[i + n + 1]);
 }
 
 export function containsTerrainPoint(model, config, baseY, point) {
@@ -303,6 +292,7 @@ export function constrainTerrainCamera(model, config, baseY, camera, target = nu
 export function underwaterFocus(model, config) {
   let best = null, score = 0;
   for (let i = 0; i < model.height.length; i++) {
+    if (model.landscapeNetwork?.waterFlags && !(model.landscapeNetwork.waterFlags[i] & WATER_MARINE)) continue;
     const depthM = config.seaLevel - model.height[i];
     const x = i % model.n, y = Math.floor(i / model.n);
     const centrality = 1 - Math.hypot(x / (model.n - 1) - 0.5, y / (model.n - 1) - 0.5);

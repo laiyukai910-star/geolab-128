@@ -2,6 +2,10 @@ const STORAGE_KEY = "geolab.locale";
 const DEFAULT_LOCALE = "en";
 
 const EXACT = Object.freeze({
+  "水体光衰减 Kd (1/m)":"Light attenuation Kd (1/m)","海水盐度 (PSU)":"Sea salinity (PSU)",
+  "地图取图":"Fetch relief","取消取图":"Cancel","导入地形":"Apply terrain","保存 DEM":"Save DEM",
+  "拖框放大":"Drag to zoom","连续地形与地下探针":"Surface and subsurface probe",
+  "地下深度 m":"Depth below ground (m)","导出地层柱":"Export column",
   "格":"cells",
   "洞穴长度 m":"Cave length m","洞室半径 m":"Chamber radius m","洞室中心埋深 m":"Chamber center depth m",
   "喀斯特洞穴情景":"Karst cave scenario",

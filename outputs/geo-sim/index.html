@@ -203,7 +203,7 @@
             </label>
             <label>
               边长 km
-              <input id="aoiSizeKm" type="number" min="1" max="512" step="1" value="128" />
+              <input id="aoiSizeKm" type="number" min="4" max="512" step="0.001" value="128" />
             </label>
             <label>
               起始年
@@ -222,6 +222,14 @@
               <input id="dataProxyBase" type="text" placeholder="可选 Cloudflare Worker" />
             </label>
           </div>
+          <div class="button-row">
+            <button id="capturePreview">地图取图</button>
+            <button id="applyCapture" disabled>导入地形</button>
+            <button id="saveCapture" disabled>保存 DEM</button>
+          </div>
+          <canvas id="terrainPreview" hidden aria-label="DEM" title="拖框放大"></canvas>
+          <div id="captureStatus" role="status"></div>
+          <a class="terrain-source" href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener noreferrer">Mapzen Terrain Tiles · AWS Open Data · Credits</a>
           <div class="button-row">
             <button id="buildAcquisitionPlan">生成采集计划</button>
             <button id="exportAcquisitionPlan">导出采集计划</button>
@@ -673,7 +681,7 @@
             </label>
             <label>
               纬度
-              <input id="latitude" type="number" min="-60" max="70" step="1" value="32" />
+              <input id="latitude" type="number" min="-78" max="78" step="any" value="32" />
             </label>
             <label>
               递减率 °C/km
@@ -872,6 +880,12 @@
               海洋与河流
               <input id="water3DEnabled" type="checkbox" checked />
             </label>
+            <label>水体光衰减 Kd (1/m)
+              <input id="lightAttenuation" type="number" min="0.02" max="2" step="0.01" value="0.1" />
+            </label>
+            <label>海水盐度 (PSU)
+              <input id="seaSalinityPSU" type="number" min="0" max="45" step="0.5" value="35" />
+            </label>
             <label>
               岩石、碎屑与积雪
               <input id="terrainDetail3DEnabled" type="checkbox" />
@@ -890,6 +904,7 @@
             </label>
           </div>
           <p id="worldViewMessage" role="status" hidden>当前海平面下没有可进入的水域。</p>
+          <div id="benthicReadout" class="compact-readout"></div>
           <div class="button-row">
             <button id="inspectReferenceAsset" type="button">实景扫描模型</button>
             <button id="leaveReferenceInspector" type="button">返回沙盘</button>
@@ -918,6 +933,14 @@
             <canvas id="analysisCanvas" width="320" height="320"></canvas>
             <div id="infrastructureSelectionOverlay" class="infrastructure-selection-overlay" hidden></div>
           </div>
+          <details id="columnProbe">
+            <summary>连续地形与地下探针</summary>
+            <div class="field-grid compact-grid">
+              <label>地下深度 m<input id="probeDepth" type="number" min="0" value="10" step="0.1"></label>
+              <button id="saveColumn">导出地层柱</button>
+            </div>
+            <div id="probeResult" class="readout"></div>
+          </details>
           <div class="field-grid compact-grid wildlife-3d-grid">
             <label>
               动物生态

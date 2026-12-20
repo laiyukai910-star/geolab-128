@@ -182,7 +182,10 @@ function subsurfaceColumnIndex(model, surfaceIndex) {  const volume = model?.sub
 export function terrainSurfaceWeights(model, params, index, lithologyTable = SUBSURFACE_LITHOLOGY, prepared = null) {
   if (model.height[index] <= (Number(params?.seaLevel) || 0)) return [0, 0, 0, 0];
   const geomorphology = prepared || surfaceGeomorphology(model, params, index, { lithologyTable });
-  return [geomorphology.rock, geomorphology.vegetation, geomorphology.wet, geomorphology.sealed];
+  const table = model.subsurface?.columnWaterTableDepthM?.[subsurfaceColumnIndex(model,index)];
+  const shallow = Number.isFinite(table) ? (1-smooth(.1,2,table))*(1-geomorphology.sealed) : 0;
+  const wet = geomorphology.wet + (1-geomorphology.wet)*shallow*.72;
+  return [geomorphology.rock, geomorphology.vegetation, wet, geomorphology.sealed];
 }
 
 // Display suitability, not a prediction of rockfall deposits or soil moisture.
