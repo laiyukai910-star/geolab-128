@@ -131,6 +131,7 @@ function applyRustAuthoritativeSurfaceLayers(model, verification, options = {}) 
   model.hydroBudget = {
     ...model.hydroBudget || {},
     method: "rust-authoritative-annual-water-partition-with-managed-retention",
+    dischargeScale: 1,
     localRunoffDepthMm: runoffDepth,
     retainedRunoffDepthMm: retainedRunoffDepth,
     groundwaterRechargeMm: rechargeDepth,

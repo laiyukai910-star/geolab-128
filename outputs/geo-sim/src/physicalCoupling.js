@@ -278,6 +278,10 @@ export function buildPhysicalCouplingState(model, params = {}) {
 
   const routingNetwork = auditRoutingNetwork(model, seaLevel);
   const gates = [
+    { ...gate("routed-volume-closure", "Annual flow closes at each cell and across all terminals",
+      routingNetwork.volumeStatus === "pass" ? 1 : 0,
+      "Incoming discharge plus local runoff after retention and calibration equals routed discharge (m3/yr)"),
+      status: routingNetwork.volumeStatus },
     { ...gate("routing-acyclicity", "Flow graph has no directed cycles", routingNetwork.topologyStatus === "pass" ? 1 : 0,
       "Complete Kahn traversal of the active routing network, including receiving water cells"), status: routingNetwork.topologyStatus },
     { ...gate("contributing-area-closure", "Contributing area closes locally and at outlets", routingNetwork.areaStatus === "pass" ? 1 : 0,
@@ -467,7 +471,7 @@ export function makePhysicalCouplingCSV(input) {
     ] : []),
     ...(report.evidence ? [["evidence", "sampling-and-integrity", "Sampling scope, tolerances and invalid fields", "information", "", JSON.stringify(report.evidence)]] : []),
     ...(report.diagnostics ? [["diagnostics", "residuals-and-correlations", "Residuals in mm/yr; correlations dimensionless", "information", "", JSON.stringify(report.diagnostics)]] : []),
-    ...(report.routingNetwork ? [["network", "routing-network-ledger", "Topology and contributing-area residuals in km2", "information", "", JSON.stringify(report.routingNetwork)]] : [])
+    ...(report.routingNetwork ? [["network", "routing-network-ledger", "Topology, area (km2) and annual routed volume (m3)", "information", "", JSON.stringify(report.routingNetwork)]] : [])
   ];
   return rows.map((row) => row.map(csvCell).join(",")).join("\n");
 }

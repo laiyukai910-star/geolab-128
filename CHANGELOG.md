@@ -4,6 +4,9 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- **Hydrology:** Sum external discharge across all boundary and coastal terminals, separate inland sinks, and preserve the maximum cell discharge as a distinct diagnostic. A new routing check audits annual volume at each node, including retention and calibration.
+- **Storm scenarios:** Set a storm depth of 0–500 mm or use automatic rainfall. Storm flood and compound scenarios now update the event runoff layer independently of the annual partition. The water ledger JSON includes both budgets and audit residuals.
+
 - **Weather:** Added four editable presets, a weather reset and an upwind distance in kilometres. Terrain sampling now follows oblique winds, stops at the map edge and uses the sea surface offshore. Calm cells lose their directional rain shadow. Imported winds respect data weights and measured zero precipitation stays zero.
 - **3D placement:** Removed a marker offset from facilities. Building groups, scattered undergrowth and moving terrestrial wildlife now use local terrain elevations.
 - **Layer reference:** Added a [Chinese PDF manual](docs/GeoLab-128-Manual.zh-CN.pdf) with a linked index of all 90 layers. Clarified vegetation forecasts, D∞ flow bearings and weather input units.

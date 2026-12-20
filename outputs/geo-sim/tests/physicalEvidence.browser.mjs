@@ -19,7 +19,7 @@ try {
   await panel.scrollIntoViewIfNeeded();
   assert.match(await panel.innerText(),/Model consistency checks/);
   await panel.locator('summary').click();
-  assert.equal(await panel.locator('li').count(),11);
+  assert.equal(await panel.locator('li').count(),12);
   assert.ok(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+2),'readout must fit its drawer');
   await page.screenshot({path:path.join(fileURLToPath(artifacts),'checks-en.png')});
   const state=await page.evaluate(()=>globalThis.__geoLabPhysicalCoupling);

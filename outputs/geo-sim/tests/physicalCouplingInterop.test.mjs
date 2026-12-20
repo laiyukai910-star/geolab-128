@@ -33,7 +33,8 @@ assert.ok(model.stats.meanVaporPressureDeficitKPa >= 0);
 
 const coupling = model.physicalCoupling;
 assert.equal(coupling.type, "geolab-physical-coupling-state");
-assert.equal(coupling.gates.length, 11);
+assert.equal(coupling.gates.length, 12);
+assert.equal(coupling.routingNetwork.volumeStatus, "pass");
 assert.equal(coupling.couplings.length, 11);
 // Two links were added for geographic features that drove a hazard the ledger did not yet follow: wetness
 // against slope failure and paving against flood hazard. Each carries its own measured evidence, and each

@@ -1803,6 +1803,7 @@ export function createDefaultParams() {
     currentYear: 25,
     dayOfYear: 183,
     disasterMode: "none",
+    eventRainMm: "",
     disasterIntensity: 0.5,
     subsurfaceLayers: 8,
     subsurfaceDepthM: 240,
@@ -2282,6 +2283,7 @@ export function updateTemporalModel(model, params = {}) {
   model.targetBounds = params.targetBounds;
   model.spatialContext = params.spatialContext;
   model.externalLayers = params.externalLayers || model.externalLayers || null;
+  updateEventRunoff(model, params);
   model.hazards = computeTimeHazards(model, params);
   refreshInfrastructureBlockState(model);
   model.builtResilience = computeBuiltEnvironmentResilienceState(model, params);
@@ -17676,6 +17678,32 @@ function dInfinityCandidate(filled, n, x, y, index, direction, center) {
   };
 }
 
+// A single storm is a diagnostic, not an additional year of rainfall.
+export function updateEventRunoff(model, params) {
+  const input = firstFinite(params.eventRainMm);
+  const prescribed = Number.isFinite(input) ? clamp(input, 0, 500) : null;
+  const boost = disasterModeWeights(params.disasterMode, params.disasterIntensity).flood * 65;
+  const ratios = model.hydroBudget.nrcsEventRunoffRatio ??= new Float32Array(model.height.length);
+  const cellFactor = modelCellSupportAreaKm2(model) * 1000;
+  let rain = 0, runoff = 0, cells = 0, peak = 0;
+  for (let i = 0; i < ratios.length; i++) {
+    if (model.height[i] <= params.seaLevel) { ratios[i] = 0; continue; }
+    const depth = prescribed ?? clamp(12 + model.precipitation[i] / 52 + Number(params.humidity || 0) * 14 + boost, 12, 180);
+    const fraction = nrcsDirectRunoffRatio(model.surface.curveNumber?.[i] ?? 78, depth);
+    ratios[i] = fraction;
+    rain += depth;
+    runoff += depth * fraction;
+    peak = Math.max(peak, depth * fraction);
+    cells++;
+  }
+  model.hydroBudget.event = {
+    method: "NRCS-CN", initialAbstractionRatio: 0.2, prescribedRainMm: prescribed,
+    landCells: cells, meanRainMm: cells ? rain / cells : null, meanRunoffMm: cells ? runoff / cells : null,
+    peakCellRunoffMm: cells ? peak : null, rainVolumeM3: rain * cellFactor,
+    directRunoffVolumeM3: runoff * cellFactor, runoffRatio: rain > 0 ? runoff / rain : null
+  };
+}
+
 function computeAccumulation(model, params) {
   const len = model.height.length;
   const cellAreaKm2 = modelCellSupportAreaKm2(model);
@@ -17701,9 +17729,9 @@ function computeAccumulation(model, params) {
   const calibration = params.externalLayers?.calibration || {};
   const infrastructure = model.infrastructureInfluence || {};
   const runoffMultiplier = lerp(1, Number(calibration.runoffMultiplier) || 1, clamp(Number(params.calibrationStrength ?? 0.75), 0, 1));
-  const dischargeScale = lerp(1, Number(calibration.dischargeScale) || 1, clamp(Number(params.calibrationStrength ?? 0.75), 0, 1));
+  const dischargeScale = lerp(1, Math.max(0, firstFinite(calibration.dischargeScale, 1)), clamp(Number(params.calibrationStrength ?? 0.75), 0, 1));
   const mfdReceivers = new Int32Array(8);
-  const mfdWeights = new Float32Array(8);
+  const mfdWeights = new Float64Array(8);
 
   const distributeMfd = (i) => {
     const x = i % model.n;
@@ -17778,10 +17806,8 @@ function computeAccumulation(model, params) {
     const leafAreaIndex = model.surface?.leafAreaIndex?.[i] ?? 0;
     const rootCohesion = model.surface?.rootCohesion?.[i] ?? 0;
     const annualPrecipitationMm = Math.max(0, model.precipitation[i] || 0);
-    const eventBoost = String(params.disasterMode || "none") === "flood" ? clamp(Number(params.disasterIntensity), 0, 1) * 65 : 0;
-    const representativeStormMm = clamp(12 + annualPrecipitationMm / 52 + Number(params.humidity || 0) * 14 + eventBoost, 12, 180);
+    const representativeStormMm = clamp(12 + annualPrecipitationMm / 52 + Number(params.humidity || 0) * 14, 12, 180);
     const curveNumberEventRatio = nrcsDirectRunoffRatio(cn, representativeStormMm);
-    nrcsEventRunoffRatio[i] = curveNumberEventRatio;
     const antecedentWetness = clamp((model.surface?.waterBalance?.[i] ?? 0) / Math.max(35, availableWater), 0, 1.4);
     const vegetationStorage =
       vegetation * 0.1 +
@@ -17855,6 +17881,7 @@ function computeAccumulation(model, params) {
   model.retainedFlowAnnualM3 = retainedFlowAnnualM3;
   model.hydroBudget = {
     method: "annual-water-partition-with-NRCS-event-response-screening",
+    dischargeScale,
     localRunoffDepthMm,
     groundwaterRechargeMm,
     soilStorageChangeMm,
@@ -17864,6 +17891,7 @@ function computeAccumulation(model, params) {
     unmetDemandMm
   };
   model.flowDivergence = flowDivergence;
+  updateEventRunoff(model, params);
   model.flowRouting = routingMode;
   model.sortedByHeight = sorted;
   rebuildRiverNetworkFromCurrentFlow(model, params);
@@ -20068,6 +20096,8 @@ function computeStats(model, params) {
   let maxDischargeAnnualM3 = 0;
   let boundaryRunoffAnnualM3 = 0;
   let boundaryCatchmentKm2 = 0;
+  let coastalRunoffAnnualM3 = 0, coastalAreaKm2 = 0, inlandRunoffAnnualM3 = 0;
+  let boundaryOutlets = 0, coastalOutlets = 0, inlandTerminals = 0;
   const terminal = model.terminalBasin;
   let landCells = 0;
   const cellAreaKm2 = modelCellSupportAreaKm2(model);
@@ -20104,10 +20134,20 @@ function computeStats(model, params) {
     maxElevation = Math.max(maxElevation, model.height[i]);
     maxFlowAccumulation = Math.max(maxFlowAccumulation, model.flowAccumulation[i]);
     maxDischargeAnnualM3 = Math.max(maxDischargeAnnualM3, model.discharge[i] || 0);
-    if (terminal && i !== terminal.index && model.flowDivergence[i] === 0 &&
-        (i < model.n || i >= model.height.length - model.n || i % model.n === 0 || i % model.n === model.n - 1)) {
-      boundaryRunoffAnnualM3 += model.discharge[i];
-      boundaryCatchmentKm2 += model.flowAccumulation[i];
+    if (model.flowDivergence[i] === 0 && (model.flowAccumulation[i] > 0 || model.discharge[i] > 0)) {
+      const edge = i < model.n || i >= model.height.length - model.n || i % model.n === 0 || i % model.n === model.n - 1;
+      if (i === terminal?.index || (!edge && model.height[i] > params.seaLevel)) {
+        inlandRunoffAnnualM3 += model.discharge[i];
+        inlandTerminals++;
+      } else if (model.height[i] <= params.seaLevel) {
+        coastalRunoffAnnualM3 += model.discharge[i];
+        coastalAreaKm2 += model.flowAccumulation[i];
+        coastalOutlets++;
+      } else {
+        boundaryRunoffAnnualM3 += model.discharge[i];
+        boundaryCatchmentKm2 += model.flowAccumulation[i];
+        boundaryOutlets++;
+      }
     }
     if (model.height[i] > Number(params.seaLevel)) {
       landCells += 1;
@@ -20247,8 +20287,10 @@ function computeStats(model, params) {
     infrastructureDemandRequestedVolumeM3,
     infrastructureUnmetDemandVolumeM3,
     infrastructureStorageCapacityM3,
-    outletCatchmentAreaKm2: terminal ? boundaryCatchmentKm2 : maxFlowAccumulation,
-    outletRunoffAnnualM3: terminal ? boundaryRunoffAnnualM3 : maxDischargeAnnualM3
+    outletCatchmentAreaKm2: boundaryCatchmentKm2 + coastalAreaKm2,
+    outletRunoffAnnualM3: boundaryRunoffAnnualM3 + coastalRunoffAnnualM3,
+    terminals: { boundaryRunoffAnnualM3, coastalRunoffAnnualM3, inlandRunoffAnnualM3,
+      boundaryOutlets, coastalOutlets, inlandTerminals, maximumCellDischargeAnnualM3: maxDischargeAnnualM3 }
   });
   const subsurfaceStats = model.subsurface?.stats || null;
   const infrastructureBudget = model.infrastructureInfluence
@@ -23284,6 +23326,7 @@ function waterBudgetDiagnostics(input) {
     infrastructureDemandSatisfactionRatio: ratio(input.infrastructureDemandVolumeM3, input.infrastructureDemandRequestedVolumeM3),
     generatedRunoffAnnualM3: input.generatedRunoffAnnualM3,
     outletRunoffAnnualM3: input.outletRunoffAnnualM3,
+    terminals: input.terminals,
     retainedFlowAnnualM3: input.retainedFlowAnnualM3,
     groundwaterRechargeVolumeM3: input.groundwaterRechargeVolumeM3,
     soilStorageChangeVolumeM3: input.soilStorageChangeVolumeM3,

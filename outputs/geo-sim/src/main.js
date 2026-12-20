@@ -74,7 +74,8 @@ import {
   makeWatershedCSV,
   runModel,
   runUncertaintyEnsemble,
-  updateTemporalModel
+  updateTemporalModel,
+  updateEventRunoff
 } from "./geoEngine.js";
 import { buildEngineScenePackage } from "./engineInterop.js";
 import {
@@ -187,6 +188,7 @@ const ids = [
   "dayOfYear",
   "disasterMode",
   "disasterIntensity",
+  "eventRainMm",
   "subsurfaceLayers",
   "subsurfaceDepthM",
   "geologyComplexity",
@@ -874,6 +876,29 @@ function bindUi() {
   document.getElementById("resetWeather").addEventListener("click", () => applyWeather({}));
   document.getElementById("applyErosion").addEventListener("click", applyErosion);
   document.getElementById("evolveBed").addEventListener("click", applyErosion);
+  ui.eventRainMm.addEventListener("change", () => {
+    if (!ui.eventRainMm.checkValidity()) {
+      ui.eventRainMm.reportValidity();
+      return;
+    }
+    params = readParams();
+    if (!model?.hydroBudget) return;
+    updateEventRunoff(model, params);
+    updateWaterLedger();
+    if (viewMode.value === "eventRunoff") viewMode.dispatchEvent(new Event("change"));
+  });
+  document.getElementById("showEventRunoff").addEventListener("click", () => {
+    viewMode.value = "eventRunoff";
+    viewMode.dispatchEvent(new Event("change"));
+  });
+  document.getElementById("exportWaterLedger").addEventListener("click", () => {
+    if (!model?.stats) return;
+    download("geolab-water-ledger.json", "application/json", JSON.stringify({
+      schema: "geolab-water-ledger/1", grid: { n: model.n, sizeKm: model.sizeKm, routing: model.flowRouting },
+      event: model.hydroBudget.event, annual: model.stats.waterBudget,
+      routing: model.physicalCoupling?.routingNetwork
+    }, null, 2));
+  });
   document.getElementById("resetCamera").addEventListener("click", () => renderer.resetCamera());
   const overview=document.getElementById("riverOverview"), audit=document.getElementById("riverHeadAudit");
   overview.addEventListener("change",()=>{
@@ -3472,7 +3497,32 @@ function updateBenthicReadout() {
     : `Marine 1% light depth ${depth} m · Suitable samples: coral ${counts.coral}, kelp ${counts.kelp}, seagrass ${counts.seagrass}, pondweed ${counts.pondweed}`;
 }
 
+function updateWaterLedger() {
+  const root = document.getElementById("eventBalance");
+  const event = model?.hydroBudget?.event;
+  const sinks = model?.stats?.waterBudget?.terminals;
+  if (!root || !event || !sinks) return;
+  const text = (zh, en) => uiIsChinese() ? zh : en;
+  const f = (v, digits = 2) => Number.isFinite(v) ? format(v, digits) : "—";
+  const lines = [
+    text("单场降雨 · 直接径流", "Storm · direct runoff") + " / NRCS-CN",
+    text("雨深 → 径流深", "Rain → runoff") + "   " + f(event.meanRainMm) + " → " + f(event.meanRunoffMm) + " mm",
+    text("径流量", "Runoff") + "   " + f(event.directRunoffVolumeM3, 0) + " m³   ·   " + text("系数", "Ratio") + " " + f(event.runoffRatio, 3),
+    text("全年汇流 · 百万立方米", "Annual routing · million m³"),
+    text("边界外排", "Boundary") + " " + f(sinks.boundaryRunoffAnnualM3 / 1e6) + "   ·   " +
+      text("入海", "Coastal") + " " + f(sinks.coastalRunoffAnnualM3 / 1e6),
+    text("内流终点", "Inland sinks") + " " + f(sinks.inlandRunoffAnnualM3 / 1e6) + "   ·   " +
+      text("设施截留", "Retained") + " " + f(model.stats.waterBudget.retainedFlowAnnualM3 / 1e6)
+  ];
+  root.replaceChildren(...lines.map(line => {
+    const div = document.createElement("div");
+    div.textContent = line;
+    return div;
+  }));
+}
+
 function updateRiverDiagnostics(){
+  updateWaterLedger();
   updateBedPanel(model,download);
   const d=model?.hydraulics?.normalDepthDiagnostics;
   if(!d)return;
@@ -3678,12 +3728,20 @@ function updatePhysicalCouplingReadout() {
       : `Area ledger: source ${numberOrUnknown(network.sourceAreaKm2, 4)} · outlets ${numberOrUnknown(network.outletAreaKm2, 4)} · difference ${numberOrUnknown(network.outletResidualKm2, 6)} km² (${network.areaConvention === "all-grid-cell-support" ? "all-cell support" : "land support"})`)
       : (locale === "zh" ? `全网汇流检查：${network.reason || "未评估"}` : `Full routing audit: ${network.reason || "not evaluated"}`);
     physicalCouplingReadout.append(line);
+    if (network.volume) {
+      const v = network.volume;
+      const balance = document.createElement("div");
+      balance.textContent = (locale === "zh" ? "年汇流核算 · 校准调整 / 终点差额 / 异常格数：" : "Annual routing · calibration / residual / failed cells: ") +
+        numberOrUnknown(v.calibrationAdjustmentM3, 1) + " / " + numberOrUnknown(v.residualM3, 3) + " m³ / " + v.failedCellCount;
+      physicalCouplingReadout.append(balance);
+    }
   }
   const details = document.createElement("details");
   const title = document.createElement("summary");
   title.textContent = locale === "zh" ? "检查项目与异常记录" : "Checks and invalid records";
   const list = document.createElement("ul");
   const gateLabels = {
+    "routed-volume-closure": "逐格与全域汇流水量守恒",
     "routing-acyclicity": "汇流网络无环性", "contributing-area-closure": "局地与出口汇流面积守恒",
     "numerical-data-integrity": "数值与字段完整性", "water-mass-closure": "局地年度水量闭合",
     "evapotranspiration-bounds": "蒸散与可用水量", "energy-demand-bounds": "蒸散能量筛查范围",
@@ -4063,6 +4121,7 @@ function readParams() {
     dayOfYear: Number(ui.dayOfYear.value),
     disasterMode: ui.disasterMode.value,
     disasterIntensity: Number(ui.disasterIntensity.value),
+    eventRainMm: ui.eventRainMm.value === "" || !ui.eventRainMm.validity.valid ? "" : Number(ui.eventRainMm.value),
     subsurfaceLayers: Number(ui.subsurfaceLayers.value),
     subsurfaceDepthM: Number(ui.subsurfaceDepthM.value),
     geologyComplexity: Number(ui.geologyComplexity.value),

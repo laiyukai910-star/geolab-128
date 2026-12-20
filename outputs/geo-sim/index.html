@@ -797,6 +797,15 @@
             <button id="focusMainRiver" disabled>定位主河道</button>
           </div>
           <label class="check-line"><input id="riverHeadAudit" type="checkbox" />远景标出逆能坡河段</label>
+          <div class="field-grid">
+            <label>
+              <span data-label="单场降雨量 (mm) · 留空自动|Storm depth (mm) · blank for auto">单场降雨量 (mm) · 留空自动</span>
+              <input id="eventRainMm" type="number" min="0" max="500" step="any" placeholder="0–500" />
+            </label>
+            <button type="button" id="showEventRunoff" data-label="事件径流系数|Event runoff ratio">事件径流系数</button>
+          </div>
+          <div id="eventBalance" class="readout compact-readout" aria-live="polite" data-i18n-skip></div>
+          <button type="button" id="exportWaterLedger" data-label="导出水量核算 JSON|Export water ledger JSON">导出水量核算 JSON</button>
           <button id="evolveBed" data-label="演算河床冲淤|Evolve river bed">演算河床冲淤</button>
           <div class="readout" id="riverDiagnostics" data-i18n-skip></div>
           <div id="bedPanel" hidden data-i18n-skip>

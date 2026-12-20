@@ -34,7 +34,7 @@ export function routesAt(model, index, authoritative) {
 export function auditRoutingNetwork(model, seaLevel=0) {
   const count=model.height?.length ?? 0;
   const base={method:'directed-graph-and-contributing-area-ledger',totalCellCount:count,
-    topologyStatus:'not-evaluated',areaStatus:'not-evaluated',
+    topologyStatus:'not-evaluated',areaStatus:'not-evaluated',volumeStatus:'not-evaluated',
     tolerances:{absoluteKm2:AREA_ABSOLUTE_TOLERANCE_KM2,relative:AREA_RELATIVE_TOLERANCE,outletRelative:1e-5}};
   if(count>MAX_AUDIT_CELLS)return {...base,reason:'full-network-check-size-limit',maximumCellCount:MAX_AUDIT_CELLS};
   if(!count || !Number.isInteger(model.n) || model.n*model.n!==count)return {...base,topologyStatus:'fail',reason:'invalid-grid-shape'};
@@ -46,6 +46,11 @@ export function auditRoutingNetwork(model, seaLevel=0) {
   }
   const targets=new Int32Array(count*8), degree=new Uint8Array(count), indegree=new Uint8Array(count);
   const incoming=new Float64Array(count), queue=new Uint32Array(count);
+  // Replay volume independently of contributing area: a correct graph can carry incorrect fluxes.
+  const scale=authoritative ? 1 : (model.hydroBudget?.dischargeScale ?? 1);
+  const checkWater=model.discharge?.length===count && model.localRunoffAnnualM3?.length===count &&
+    model.retainedFlowAnnualM3?.length===count && Number.isFinite(scale) && scale>=0;
+  const incomingWater=checkWater ? new Float64Array(count) : null;
   const failures=[];
   let invalidEdges=0, edges=0, landCells=0;
   const invalid=(index,reason)=>{invalidEdges++;if(failures.length<8)failures.push({index,reason});};
@@ -64,6 +69,7 @@ export function auditRoutingNetwork(model, seaLevel=0) {
       if(targets.subarray(i*8,i*8+degree[i]).includes(r)){invalid(i,'duplicate-edge');continue;}
       targets[i*8+degree[i]++]=r;indegree[r]++;edges++;
       incoming[r]+=model.flowAccumulation?.[i]*f;sum+=f;
+      if(checkWater) incomingWater[r]+=model.discharge[i]*f;
     }
     if(routes.length&&Math.abs(sum-1)>1e-6)invalid(i,'partition-sum');
   }
@@ -77,6 +83,29 @@ export function auditRoutingNetwork(model, seaLevel=0) {
   }
   const result={...base,topologyStatus:'pass',edgeCount:edges,visitedCellCount:tail,unresolvedNodeCount:0,
     areaConvention:authoritative?'all-grid-cell-support':'land-cell-support'};
+  if(checkWater){
+    let generated=0, retained=0, delivered=0, maxError=0, failed=0;
+    const examples=[];
+    for(let i=0;i<count;i++){
+      const local=model.localRunoffAnnualM3[i], held=model.retainedFlowAnnualM3[i], actual=model.discharge[i];
+      const expected=incomingWater[i]+(local-held)*scale;
+      const error=Math.abs(actual-expected);
+      if(!Number.isFinite(error)||actual<0||local<0||held<0||held>local||
+          error>0.001+2e-6*Math.max(actual,expected)){
+        failed++;
+        if(examples.length<8)examples.push({index:i,expectedM3:expected,actualM3:actual});
+      }
+      if(Number.isFinite(error))maxError=Math.max(maxError,error);
+      generated+=local;retained+=held;
+      if(!degree[i])delivered+=actual;
+    }
+    const source=(generated-retained)*scale, residual=delivered-source;
+    result.volumeStatus=!failed&&Number.isFinite(residual)&&Math.abs(residual)<=0.001+1e-5*source?'pass':'fail';
+    result.volume={generatedM3:generated,retainedM3:retained,dischargeScale:scale,
+      calibrationAdjustmentM3:(generated-retained)*(scale-1),sourceM3:source,
+      terminalDeliveryM3:delivered,residualM3:residual,maximumAbsoluteResidualM3:maxError,
+      failedCellCount:failed,examples,absoluteToleranceM3:0.001,relativeTolerance:2e-6,outletRelativeTolerance:1e-5};
+  }
   const cellArea=model.cellSupportAreaKm2;
   if(!Number.isFinite(cellArea)||cellArea<=0)return {...result,reason:'cell-support-area-unavailable'};
   let maximumResidual=0,totalResidual=0,areaFailures=0,outletArea=0,outlets=0,finiteResidualCount=0;
