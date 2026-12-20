@@ -168,6 +168,7 @@ const ids = [
   "vegetationCoverScale",
   "latitude",
   "lapseRate",
+  "rainFetchKm",
   "permeability",
   "flowRouting",
   "riverThreshold",
@@ -852,6 +853,25 @@ function bindUi() {
     }
   });
   document.getElementById("runModel").addEventListener("click", () => runExistingModel("重新演算"));
+  const weatherDefaults = createDefaultParams();
+  const weatherKeys = ["windDirection", "windSpeed", "baseTemperature", "humidity", "precipitationScale", "lapseRate", "rainFetchKm"];
+  const presets = {
+    calm: { windSpeed: 0 },
+    marine: { windDirection: 135, windSpeed: 8, baseTemperature: 23, humidity: 1.3, lapseRate: 5.2, rainFetchKm: 24 },
+    dry: { windDirection: 255, windSpeed: 6, baseTemperature: 29, humidity: 0.38, lapseRate: 8, rainFetchKm: 36 },
+    cold: { windDirection: 0, windSpeed: 14, baseTemperature: -4, humidity: 0.65, lapseRate: 6.8, rainFetchKm: 18 }
+  };
+  function applyWeather(overrides) {
+    for (const key of weatherKeys) ui[key].value = overrides[key] ?? weatherDefaults[key];
+    params = readParams();
+    updateLabels();
+    scheduleRun();
+  }
+  document.getElementById("weatherScenario").addEventListener("change", ({ target }) => {
+    if (presets[target.value]) applyWeather(presets[target.value]);
+    target.value = "";
+  });
+  document.getElementById("resetWeather").addEventListener("click", () => applyWeather({}));
   document.getElementById("applyErosion").addEventListener("click", applyErosion);
   document.getElementById("evolveBed").addEventListener("click", applyErosion);
   document.getElementById("resetCamera").addEventListener("click", () => renderer.resetCamera());
@@ -988,6 +1008,7 @@ function bindUi() {
     "vegetationCoverScale",
     "latitude",
     "lapseRate",
+    "rainFetchKm",
     "permeability",
     "riverThreshold",
     "channelFlowFactor",
@@ -3944,7 +3965,9 @@ function updateCalibrationAdvisorStatus() {
 
 function updateLabels() {
   updateResolutionOptionLabels();
-  windLabel.textContent = `风来自 ${Math.round(Number(ui.windDirection.value))}° · ${format(Number(ui.windSpeed.value), 1)} m/s`;
+  windLabel.textContent = Number(ui.windSpeed.value) === 0
+    ? "静风"
+    : `风来自 ${Math.round(Number(ui.windDirection.value))}° · ${format(Number(ui.windSpeed.value), 1)} m/s`;
   const routingMode = ui.flowRouting?.value || "d8";
   const routing = routingMode === "dinf" ? "D∞" : routingMode === "mfd" ? "MFD" : "D8";
   riverLabel.textContent = `成河阈值 ${format(Number(ui.riverThreshold.value), 1)} km² · ${routing}`;
@@ -4019,6 +4042,7 @@ function readParams() {
     vegetationCoverScale: Number(ui.vegetationCoverScale.value),
     latitude: Number(ui.latitude.value),
     lapseRate: Number(ui.lapseRate.value),
+    rainFetchKm: Number(ui.rainFetchKm.value) || 12,
     permeability: Number(ui.permeability.value),
     flowRouting: ui.flowRouting.value,
     riverThreshold: Number(ui.riverThreshold.value),

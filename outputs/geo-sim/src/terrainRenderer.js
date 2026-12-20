@@ -1851,7 +1851,7 @@ export class TerrainRenderer {
         const slope = model.slope?.[i] ?? 0;
         const roughness = model.terrainDiagnostics?.roughness?.[i] ?? 0;
         const temperature = model.temperature?.[i] ?? 8;
-        const base = this.indexToWorld(i, 0);
+        const base = this.indexToWorld(i);
         const angle = infrastructureAngle(model, i, x, y, "terrain", seed);
         const size = cell * step;
         const noise = hash01(x, y, seed + 5011);
@@ -1974,7 +1974,9 @@ export class TerrainRenderer {
       const wetness = model.wetnessIndex?.[i] ?? 0;
       const wx = (x / (model.n - 1) - 0.5) * sizeKm + (hash01(x, y, seed + 19) - 0.5) * cell * 0.42;
       const wz = (y / (model.n - 1) - 0.5) * sizeKm + (hash01(y, x, seed + 23) - 0.5) * cell * 0.42;
-      const wy = ((sampleTerrainHeight(model, wx, wz) ?? model.height[i]) / 1000) * Number(this.params.verticalScale);
+      const ground = sampleTerrainHeight(model, wx, wz);
+      if (ground == null || ground < this.params.seaLevel) continue;
+      const wy = (ground / 1000) * Number(this.params.verticalScale);
       const angle = hash01(x + 7, y - 3, seed) * Math.PI;
       const height = visualCanopyHeight(canopy, cover, Number(this.params.verticalScale));
       const crown = vegetationCrownRadius(height, cover, cell);
@@ -2101,6 +2103,15 @@ export class TerrainRenderer {
       }
     }
 
+    // Secondary plants are scattered independently of their parent canopy.
+    for (const key of ["understory", "grassTufts"]) {
+      buckets[key] = buckets[key].filter(row => {
+        const ground = sampleTerrainHeight(model, row.x, row.z);
+        if (ground == null || ground < this.params.seaLevel) return false;
+        row.y = ground * this.params.verticalScale / 1000 + row.sy * 0.48;
+        return true;
+      });
+    }
     addInstancedCylinder(group, "树干", buckets.trunks, 0x9b6a43, { radiusSegments: 7, roughness: 0.88, emissiveIntensity: 0.26 });
     addInstancedBox(group, "阔叶冠层", buckets.broadleaf, 0x54a866, { geometryFactory: (variant) => cc0TreeGeometry(variant) || createAssetGeometry("broadleaf-canopy", budgetPlan.quality, variant), roughness: 0.96, side: THREE.DoubleSide });
     addInstancedBox(group, "针叶林冠", buckets.conifers, 0x3b8456, { geometryFactory: (variant) => cc0ConiferGeometry(variant) || createAssetGeometry("layered-conifer", budgetPlan.quality, variant), roughness: 0.95, side: THREE.DoubleSide });
@@ -2499,7 +2510,7 @@ export class TerrainRenderer {
         incrementRendererCount(ecosystemTypeCounts, type, 1);
         incrementRendererCount(ecosystemRoleCounts, ecosystemRole, 1);
         const defaults = BUILDING_DEFAULTS[type] || BUILDING_DEFAULTS.custom;
-        const base = this.indexToWorld(i, 3);
+        const base = this.indexToWorld(i);
         const angle = infrastructureAngle(model, i, x, y, type, seed);
         const density = Math.max(influence.buildingDensity?.[i] ?? 0, defaults.density ?? 0);
         const heightM = Math.max(influence.buildingHeightM?.[i] ?? 0, defaults.heightM ?? 0);
@@ -2603,6 +2614,8 @@ export class TerrainRenderer {
             sx: footprint * (INDUSTRIAL_SILHOUETTE_TYPES.has(type) ? 1.45 : 1),
             sz: depth * (INDUSTRIAL_SILHOUETTE_TYPES.has(type) ? 1.25 : 1)
           }, Number(this.params.verticalScale));
+          const ground = sampleTerrainHeight(model, transform.x, transform.z);
+          if (!site && ground == null) continue;
           if (type === "highrise" || (localHeightM >= 95 && density > 0.35)) {
             buckets.highrise.push(transform);
             if (!transform.authoredEnvelope) buckets.caps.push({
@@ -2679,11 +2692,11 @@ export class TerrainRenderer {
           const diagnosticResult = pushBuildingDiagnosticLayers(buckets, transform, diagnosticState, footprint, depth, localAngle, base.y, cell, diagnosticBudgetRemaining);
           diagnosticBudgetRemaining -= diagnosticResult.added;
           skippedDiagnosticInstanceCount += diagnosticResult.skipped;
+          const lift = (site?.top ?? ground * this.params.verticalScale / 1000) - base.y;
+          for (const [key, rows] of Object.entries(buckets)) {
+            for (let j = bucketStarts[key]; j < rows.length; j++) rows[j].y += lift;
+          }
           if (site) {
-            const lift = site.top - base.y;
-            for (const [key, rows] of Object.entries(buckets)) {
-              for (let j = bucketStarts[key]; j < rows.length; j++) rows[j].y += lift;
-            }
             // The bearing plane is poured concrete, so it takes the masonry finish rather than a flat fill.
             const foundation = new THREE.Mesh(site.geometry, applyAssetSurfaceFinish(
               new THREE.MeshStandardMaterial({ color: 0x85847b, roughness: 0.94 }), "masonry", { kind: "" }));
@@ -3006,7 +3019,7 @@ export class TerrainRenderer {
       for (let x = 0; x < model.n && budget > 0; x += step) {
         const i = y * model.n + x;
         if (model.height[i] <= Number(this.params.seaLevel)) continue;
-        const base = this.indexToWorld(i, 2);
+        const base = this.indexToWorld(i, 0.037);
         const flood = hazards.currentFloodHazard?.[i] ?? 0;
         const drought = hazards.currentDroughtStress?.[i] ?? 0;
         const fire = hazards.currentWildfireRisk?.[i] ?? 0;
@@ -3139,11 +3152,14 @@ export class TerrainRenderer {
         const gx = Math.round(((wx / sizeKm + 0.5) * (model.n - 1)));
         const gy = Math.round(((wz / sizeKm + 0.5) * (model.n - 1)));
         const i = gy * model.n + gx;
-        const elevation = (model.height[i] / 1000) * Number(params.verticalScale) + 0.22;
+        const speed = model.windSpeed?.[i] ?? Number(params.windSpeed);
+        if (speed < 0.05) continue;
+        const surface = Math.max(Number(params.seaLevel), sampleTerrainHeight(model, wx, wz) ?? model.height[i]);
+        const elevation = surface * params.verticalScale / 1000 + Math.min(0.22, spacing * 0.24);
         const directionTo = (((model.windDirection?.[i] ?? Number(params.windDirection)) + 180) * Math.PI) / 180;
         const dir = new THREE.Vector3(Math.sin(directionTo), 0, -Math.cos(directionTo)).normalize();
-        const length = 0.42 + Math.min(1.25, (model.windSpeed?.[i] ?? Number(params.windSpeed)) / 32) * 0.82;
-        const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(wx, elevation, wz), length, 0xdcebc6, 0.18, 0.1);
+        const length = Math.min(2, spacing) * (0.14 + Math.min(1, speed / 32) * 0.34);
+        const arrow = new THREE.ArrowHelper(dir, new THREE.Vector3(wx, elevation, wz), length, 0xdcebc6, length * 0.24, length * 0.13);
         arrow.userData.baseY = elevation;
         arrow.line.material.transparent = true;
         arrow.line.material.opacity = 0.48;
@@ -3154,13 +3170,13 @@ export class TerrainRenderer {
     }
   }
 
-  indexToWorld(index, order = 1) {
+  indexToWorld(index, liftKm = 0) {
     const model = this.model;
     const x = index % model.n;
     const y = Math.floor(index / model.n);
     return {
       x: (x / (model.n - 1) - 0.5) * modelSizeKm(model),
-      y: (model.height[index] / 1000) * Number(this.params.verticalScale) + 0.025 + order * 0.006,
+      y: (model.height[index] / 1000) * Number(this.params.verticalScale) + liftKm,
       z: (y / (model.n - 1) - 0.5) * modelSizeKm(model)
     };
   }
@@ -3197,6 +3213,16 @@ function addFacilityCell(buckets, cellInfo) {
   }
   const localHash = hash01(x, y, seed + 2311);
   const scaledVertical = Number.isFinite(verticalScale) && verticalScale > 0 ? verticalScale : 1;
+  const groundAt = offset => {
+    const h = sampleTerrainHeight(model, base.x + offset.x, base.z + offset.z);
+    return h == null ? base.y : h * scaledVertical / 1000;
+  };
+  // Share one longitudinal grade across a deck, its markings and its supports.
+  const gradeFor = length => {
+    const a = groundAt(rotatedOffset(angle, -length / 2, 0));
+    const b = groundAt(rotatedOffset(angle, length / 2, 0));
+    return (b - a) / length;
+  };
   const roofDetailY = (fallbackHeightM = 12) => base.y + visualBuildingHeight(Math.max(heightM || 0, fallbackHeightM), scaledVertical) + 0.018;
   const pushServiceSign = (forward, side, color = 0xf0cf82, scale = 1) => {
     const offset = rotatedOffset(angle, forward * cell, side * cell);
@@ -3361,9 +3387,13 @@ function addFacilityCell(buckets, cellInfo) {
     return 1;
   }
   if (type === "transport" || type === "bridge") {
+    const bridge = type === "bridge";
+    const grade = bridge ? 0 : gradeFor(cell * 1.24);
+    const top = base.y + (bridge ? 0.072 : 0.013);
     buckets.roads.push({
       x: base.x,
-      y: base.y + (type === "bridge" ? 0.055 : 0.012),
+      y: top - (bridge ? 0.017 : 0.007),
+      grade,
       z: base.z,
       sx: cell * 1.24,
       sy: type === "bridge" ? 0.034 : 0.014,
@@ -3373,7 +3403,8 @@ function addFacilityCell(buckets, cellInfo) {
     });
     buckets.laneMarkings.push({
       x: base.x,
-      y: base.y + (type === "bridge" ? 0.074 : 0.022),
+      y: top + 0.002,
+      grade,
       z: base.z,
       sx: cell * 0.92,
       sy: 0.004,
@@ -3381,11 +3412,12 @@ function addFacilityCell(buckets, cellInfo) {
       ry: angle,
       color: 0xd9d5bd
     });
-    for (const offset of [-cell * 0.11, cell * 0.11]) {
+    const lampOffset = bridge ? Math.max(cell * 0.065, 0.01) : cell * 0.11;
+    for (const offset of [-lampOffset, lampOffset]) {
       const side = rotatedOffset(angle, 0, offset);
       buckets.streetLights.push({
         x: base.x + side.x,
-        y: base.y + 0.07,
+        y: (bridge ? top : groundAt(side)) + 0.06,
         z: base.z + side.z,
         sx: Math.max(cell * 0.009, 0.006),
         sy: 0.12,
@@ -3398,23 +3430,27 @@ function addFacilityCell(buckets, cellInfo) {
     if (type === "bridge") {
       for (const offset of [-cell * 0.22, cell * 0.22]) {
         const forward = rotatedOffset(angle, offset, 0);
+        const bottom = groundAt(forward) - 0.002;
+        const pierHeight = top - 0.032 - bottom;
+        if (pierHeight <= 0) continue;
         buckets.bridgePiers.push({
           x: base.x + forward.x,
-          y: base.y + 0.028,
+          y: bottom + pierHeight / 2,
           z: base.z + forward.z,
           sx: Math.max(cell * 0.026, 0.012),
-          sy: 0.07,
+          sy: pierHeight,
           sz: Math.max(cell * 0.026, 0.012),
           ry: angle,
           color: 0x838785
         });
         used += 1;
       }
-      for (const offset of [-cell * 0.105, cell * 0.105]) {
+      const edge = Math.max(cell * 0.08, 0.014) - Math.max(cell * 0.009, 0.004);
+      for (const offset of [-edge, edge]) {
         const side = rotatedOffset(angle, 0, offset);
         buckets.bridgeGuardRails.push({
           x: base.x + side.x,
-          y: base.y + 0.092,
+          y: top + Math.max(cell * 0.028, 0.014) / 2,
           z: base.z + side.z,
           sx: cell * 1.16,
           sy: Math.max(cell * 0.028, 0.014),
@@ -3428,12 +3464,15 @@ function addFacilityCell(buckets, cellInfo) {
     return used + 2;
   }
   if (type === "rail") {
+    const grade = gradeFor(cell * 1.2);
+    const sleeperHeight = Math.max(cell * 0.012, 0.006);
     const railWidth = Math.max(cell * 0.028, 0.012);
     for (const offset of [-cell * 0.035, cell * 0.035]) {
       const side = rotatedOffset(angle, 0, offset);
       buckets.rails.push({
         x: base.x + side.x,
-        y: base.y + 0.018,
+        y: base.y + sleeperHeight + 0.006,
+        grade,
         z: base.z + side.z,
         sx: cell * 1.2,
         sy: 0.014,
@@ -3447,10 +3486,10 @@ function addFacilityCell(buckets, cellInfo) {
       const along = rotatedOffset(angle, offset * cell, 0);
       buckets.railSleepers.push({
         x: base.x + along.x,
-        y: base.y + 0.012,
+        y: base.y + offset * cell * grade + sleeperHeight / 2,
         z: base.z + along.z,
         sx: Math.max(cell * 0.18, 0.045),
-        sy: Math.max(cell * 0.012, 0.006),
+        sy: sleeperHeight,
         sz: Math.max(cell * 0.03, 0.01),
         ry: angle + Math.PI * 0.5,
         color: 0x7a5f45
@@ -3459,7 +3498,7 @@ function addFacilityCell(buckets, cellInfo) {
     }
     buckets.laneMarkings.push({
       x: base.x,
-      y: base.y + 0.026,
+      y: base.y + sleeperHeight + 0.016,
       z: base.z,
       sx: Math.max(cell * 0.035, 0.012),
       sy: 0.008,
@@ -3508,9 +3547,11 @@ function addFacilityCell(buckets, cellInfo) {
     return used + 2;
   }
   if (type === "airport") {
+    const grade = gradeFor(cell * 1.42);
     buckets.runways.push({
       x: base.x,
-      y: base.y + 0.014,
+      y: base.y + 0.006,
+      grade,
       z: base.z,
       sx: cell * 1.42,
       sy: 0.014,
@@ -3520,7 +3561,8 @@ function addFacilityCell(buckets, cellInfo) {
     });
     buckets.runwayMarks.push({
       x: base.x,
-      y: base.y + 0.024,
+      y: base.y + 0.0155,
+      grade,
       z: base.z,
       sx: cell * 0.58,
       sy: 0.005,
@@ -3609,9 +3651,10 @@ function addFacilityCell(buckets, cellInfo) {
     const rows = localHash > 0.5 ? [-0.18, 0.18] : [0];
     for (const row of rows) {
       const side = rotatedOffset(angle, 0, row * cell);
+      const ground = groundAt(side);
       buckets.solarPanels.push({
         x: base.x + side.x,
-        y: base.y + 0.028,
+        y: ground + 0.028,
         z: base.z + side.z,
         sx: cell * 0.72,
         sy: 0.018,
@@ -3621,7 +3664,7 @@ function addFacilityCell(buckets, cellInfo) {
       });
       buckets.solarSupports.push({
         x: base.x + side.x,
-        y: base.y + 0.014,
+        y: ground + 0.013,
         z: base.z + side.z,
         sx: cell * 0.64,
         sy: 0.026,
@@ -7359,8 +7402,8 @@ function wildlifeAgentRenderState(model, params, agent, species, visualScale) {
   const gy = Math.max(0, Math.min(n - 1, Math.round((Number(agent.yKm) / Math.max(0.0001, sizeKm)) * (n - 1))));
   const index = gy * n + gx;
   const verticalScale = Math.max(0.1, Number(params?.verticalScale) || 1);
-  const waterSurface = Number(params?.seaLevel) || 0;
-  const surfaceHeightM = Math.max(Number(model.height?.[index]) || 0, species.aquaticAffinity >= 0.5 ? waterSurface : 0);
+  const baseX = Number(agent.xKm) - sizeKm / 2, baseZ = Number(agent.yKm) - sizeKm / 2;
+  const surfaceHeightM = sampleTerrainHeight(model, baseX, baseZ) ?? model.height[index];
   const bodySize = Math.max(0.0007, Math.min(0.006, 0.0024 * Math.max(0.35, Number(agent.scale) || 1))) * visualScale;
   const flying = (species.geometryClass === "bird" || species.geometryClass === "raptor") && species.id !== "cassowary";
   if(species.aquaticEnvironment && agent.waterSite){
@@ -7373,9 +7416,8 @@ function wildlifeAgentRenderState(model, params, agent, species, visualScale) {
       flying:false,motionRate:0.8,travelRadius:0,aquatic:true,habitatSuitability:clamp01(agent.habitatSuitability)};
   }
   return {
-    baseX: Number(agent.xKm) - sizeKm / 2,
-    baseY: (surfaceHeightM / 1000) * verticalScale + bodySize * (flying ? 2.8 : 0.32),
-    baseZ: Number(agent.yKm) - sizeKm / 2,
+    baseX, baseZ, terrain: model, verticalScale,
+    baseY: (surfaceHeightM / 1000) * verticalScale + (flying ? bodySize * 2.8 : 0),
     heading: Number(agent.headingRad) || 0,
     phase: Number(agent.animationPhase) || 0,
     bodySize,
@@ -7667,6 +7709,7 @@ function addWildlifeInstancedBatch(group, batch, renderDetailQuality = "ultra") 
 }
 
 function writeWildlifeBatchMatrices(mesh, entries, timeSeconds, refreshBounds = false) {
+  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
   for (let i = 0; i < entries.length; i += 1) {
     const { state, part } = entries[i];
     const stride = Math.sin(timeSeconds * state.motionRate + state.phase);
@@ -7678,13 +7721,22 @@ function writeWildlifeBatchMatrices(mesh, entries, timeSeconds, refreshBounds = 
     const offsetZ = part.offset[2] * state.bodySize;
     const rotatedX = cos * offsetX + sin * offsetZ;
     const rotatedZ = -sin * offsetX + cos * offsetZ;
-    const bob = state.flying
-      ? Math.sin(timeSeconds * 1.45 + state.phase) * state.bodySize * 0.42
-      : Math.abs(stride) * state.bodySize * 0.055;
+    let x = state.baseX + cos * travel, z = state.baseZ - sin * travel;
+    let y = state.baseY;
+    if (state.flying) {
+      y += Math.sin(timeSeconds * 1.45 + state.phase) * state.bodySize * 0.42;
+    } else if (!state.aquatic) {
+      if (travel) {
+        const ground = sampleTerrainHeight(state.terrain, x, z);
+        if (ground == null) { x = state.baseX; z = state.baseZ; }
+        else y = ground * state.verticalScale / 1000;
+      }
+      if (part.id === "organism") y -= mesh.geometry.boundingBox.min.y * part.scale[1] * state.bodySize;
+    }
     WILDLIFE_MATRIX_DUMMY.position.set(
-      state.baseX + Math.cos(heading) * travel + rotatedX,
-      state.baseY + part.offset[1] * state.bodySize + bob,
-      state.baseZ - Math.sin(heading) * travel + rotatedZ
+      x + rotatedX,
+      y + part.offset[1] * state.bodySize,
+      z + rotatedZ
     );
     WILDLIFE_MATRIX_DUMMY.rotation.set(
       part.gait ? stride * 0.12 * part.gait : 0,
@@ -7903,6 +7955,8 @@ function writeInstanceTransforms(mesh, transforms, fallbackColor = 0xffffff) {
     dummy.rotation.set(0, transform.ry || 0, 0);
     dummy.scale.set(transform.sx, transform.sy, transform.sz);
     dummy.updateMatrix();
+    // Shear local X vertically without shortening the footprint or tilting posts.
+    if (transform.grade) dummy.matrix.elements[1] += transform.grade * transform.sx;
     mesh.setMatrixAt(index, dummy.matrix);
     color.setHex(transform.color ?? fallbackColor ?? 0xffffff);
     mesh.setColorAt(index, color);

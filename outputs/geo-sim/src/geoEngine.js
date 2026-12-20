@@ -6,6 +6,7 @@ import { SUBSURFACE_LITHOLOGY as LITHOLOGY_REFERENCE } from "./lithologyTable.js
 import { solveRectangularNormalDepth } from "./channelHydraulics.js";
 import { channelCandidate, valleyConfinement, widthEstimate } from "./channelForm.js";
 import { bedLedger, evolveBed } from "./bedEvolution.js";
+import { blendBearing, terrainAt, upstreamBarrier } from "./weatherField.js";
 import { computeHazardQuantities } from "./hazardQuantities.js";
 import {
   buildEcologicalIntegrityReport,
@@ -1779,6 +1780,7 @@ export function createDefaultParams() {
     seaLevel: 90,
     windDirection: 270,
     windSpeed: 12,
+    rainFetchKm: 12,
     baseTemperature: 17.5,
     humidity: 0.92,
     precipitationScale: 1,
@@ -17167,7 +17169,7 @@ function computeSurfaceLayers(model, params, climate) {
         latitude: Number(params.latitude),
         elevationM: h,
         relativeHumidity: Number(params.humidity),
-        windSpeedMs: model.wind?.speed?.[i] ?? Number(params.windSpeed),
+        windSpeedMs: climate?.windSpeed?.[i] ?? model.wind?.speed?.[i] ?? Number(params.windSpeed),
         dayOfYear: Number(params.dayOfYear),
         slopeDeg: slope,
         aspectDeg: model.aspect?.[i] ?? 0,
@@ -17268,26 +17270,26 @@ function computeWindField(model, params) {
   const surfacePatch = model.surfacePatchInfluence || {};
   const baseSpeedParam = Number(params.windSpeed);
   const baseDirectionParam = Number(params.windDirection);
+  const weight = clamp(firstFinite(params.externalDataWeight, 1), 0, 1);
+  const sea = Number(params.seaLevel);
 
   for (let y = 0; y < n; y += 1) {
     for (let x = 0; x < n; x += 1) {
       const i = y * n + x;
-      const baseSpeed = Number.isFinite(external.windSpeed?.[i]) ? external.windSpeed[i] : baseSpeedParam;
-      const baseFrom = Number.isFinite(external.windDirection?.[i]) ? external.windDirection[i] : baseDirectionParam;
+      const baseSpeed = Number.isFinite(external.windSpeed?.[i])
+        ? lerp(baseSpeedParam, Math.max(0, external.windSpeed[i]), weight) : baseSpeedParam;
+      const override = surfacePatch.windDirectionDeg?.[i];
+      const baseFrom = Number.isFinite(override) ? override : blendBearing(baseDirectionParam, external.windDirection?.[i], weight);
       const toRad = ((baseFrom + 180) * Math.PI) / 180;
       const toX = Math.sin(toRad);
       const toY = -Math.cos(toRad);
-      const upX = clamp(Math.round(x - toX), 0, n - 1);
-      const upY = clamp(Math.round(y - toY), 0, n - 1);
-      const downX = clamp(Math.round(x + toX), 0, n - 1);
-      const downY = clamp(Math.round(y + toY), 0, n - 1);
-      const h = model.height[i];
-      const upH = model.height[upY * n + upX];
-      const downH = model.height[downY * n + downX];
+      const h = Math.max(sea, model.height[i]);
+      const upH = terrainAt(model, x - toX, y - toY, sea);
+      const downH = terrainAt(model, x + toX, y + toY, sea);
       const windwardSlope = (h - upH) / Math.max(1, cellM);
       const leeSlope = (upH - h) / Math.max(1, cellM);
       const downSlope = (downH - h) / Math.max(1, cellM);
-      const localSlope = model.slope?.[i] ?? 0;
+      const localSlope = h <= sea ? 0 : (model.slope?.[i] ?? 0);
       const canopyDrag = clamp((model.surface?.canopyHeight?.[i] ?? 0) / 42 + (model.surface?.canopyRoughnessLengthM?.[i] ?? 0) / 12, 0, 0.55);
       const roughnessDrag = clamp((model.surface?.roughness?.[i] ?? 0) * 1.55 + (model.surface?.canopyRoughnessLengthM?.[i] ?? 0) * 0.035, 0, 0.5);
       const ridgeLift = clamp((h - (upH + downH) * 0.5) / 520, -0.2, 0.42);
@@ -17298,9 +17300,7 @@ function computeWindField(model, params) {
       const deflection = crossSlope * (1 - canopyDrag * 0.55);
 
       speed[i] = clamp(baseSpeed * (1 + terrainAccel - terrainShelter * 0.42) + (surfacePatch.windSpeedDeltaMs?.[i] ?? 0), 0, 52);
-      direction[i] = Number.isFinite(surfacePatch.windDirectionDeg?.[i])
-        ? normalizeDegrees(surfacePatch.windDirectionDeg[i] + deflection * 0.35)
-        : normalizeDegrees(baseFrom + deflection);
+      direction[i] = normalizeDegrees(baseFrom + deflection * (Number.isFinite(override) ? 0.35 : 1));
       exposure[i] = clamp(0.42 + terrainAccel * 0.58 - terrainShelter * 0.25 + localSlope / 160, 0, 1.45);
       shelter[i] = terrainShelter;
     }
@@ -17338,6 +17338,9 @@ function computeClimate(model, params) {
   const latCooling = Math.max(0, Math.abs(latitude) - 23.5) * 0.075;
   const baseRain = 520 + humidity * 620 + Math.max(0, 1 - Math.abs(latitude) / 70) * 145;
   const boundaryAdjustedWindSpeed = new Float32Array(len);
+  const fetchKm = clamp(firstFinite(params.rainFetchKm, 12), 1, 80);
+  const weight = clamp(firstFinite(params.externalDataWeight, 1), 0, 1);
+  const sea = Number(params.seaLevel);
 
   for (let y = 0; y < n; y += 1) {
     for (let x = 0; x < n; x += 1) {
@@ -17345,7 +17348,7 @@ function computeClimate(model, params) {
       const h = model.height[i];
       const localWindSpeed = windSpeed[i] * boundaryWindSpeedMultiplier;
       boundaryAdjustedWindSpeed[i] = localWindSpeed;
-      const localWindFactor = clamp(localWindSpeed / 12, 0.05, 3.2);
+      const localWindFactor = clamp(localWindSpeed / 12, 0, 3.2);
       const directionTo = ((windDirection[i] + 180) * Math.PI) / 180;
       const windX = Math.sin(directionTo);
       const windY = -Math.cos(directionTo);
@@ -17353,7 +17356,7 @@ function computeClimate(model, params) {
         const metTemp = external.temperature?.[i];
         const metRain = external.precipitation?.[i];
         temperature[i] =
-          (Number.isFinite(metTemp) ? metTemp : Number(params.baseTemperature) - latCooling) +
+          (Number.isFinite(metTemp) ? lerp(Number(params.baseTemperature)-latCooling,metTemp,weight) : Number(params.baseTemperature) - latCooling) +
           tempBias +
           boundaryTemperatureOffsetC +
           temperatureOffsetC +
@@ -17361,7 +17364,7 @@ function computeClimate(model, params) {
           (infrastructure.temperatureDeltaC?.[i] ?? 0);
         precipitation[i] = Math.max(
           0,
-            (Number.isFinite(metRain) ? metRain : baseRain * 1.08) *
+            (Number.isFinite(metRain) ? lerp(baseRain*1.08,metRain,weight) : baseRain * 1.08) *
             (1 + precipBias) *
             boundaryPrecipitationMultiplier *
             precipitationScale *
@@ -17372,23 +17375,14 @@ function computeClimate(model, params) {
         continue;
       }
 
-      const upX = clamp(Math.round(x - windX), 0, n - 1);
-      const upY = clamp(Math.round(y - windY), 0, n - 1);
-      const upH = model.height[upY * n + upX];
-      const riseRate = Math.max(0, h - upH) / Math.max(1, model.cellSizeKm * 1000);
-
-      let maxUpwind = h;
-      const upwindSteps = clamp(Math.round(8 + localWindSpeed * 0.7), 8, 32);
-      for (let k = 1; k <= upwindSteps; k += 1) {
-        const sx = Math.round(x - windX * k);
-        const sy = Math.round(y - windY * k);
-        if (sx < 0 || sy < 0 || sx >= n || sy >= n) break;
-        maxUpwind = Math.max(maxUpwind, model.height[sy * n + sx]);
-      }
+      const transport = smoothstep(0, 2, localWindSpeed);
+      const upH = terrainAt(model, x - windX, y - windY, sea);
+      const riseRate = transport * Math.max(0, h - upH) / Math.max(1, model.cellSizeKm * 1000);
+      const barrier = transport ? upstreamBarrier(model, x, y, windX, windY, h, sea, fetchKm) : 0;
 
       const projection = ((x / (n - 1) - 0.5) * windX + (y / (n - 1) - 0.5) * windY) + 0.5;
-      const continentalDrying = Math.exp(-clamp(projection, 0, 1) * (0.28 + 0.18 * localWindFactor));
-      const shadow = clamp((maxUpwind - h) / Math.max(300, Number(params.relief)), 0, 1.35);
+      const continentalDrying = Math.exp(-lerp(0.5, clamp(projection, 0, 1), transport) * (0.28 + 0.18 * localWindFactor));
+      const shadow = clamp(transport * barrier / Math.max(300, Number(params.relief)), 0, 1.35);
       const exposureBoost = 0.92 + (windExposure[i] || 0.42) * 0.22;
       const upliftBoost = 1 + riseRate * localWindFactor * humidity * 7.5 * exposureBoost;
       const shadowLoss = Math.exp(-shadow * (1.05 + localWindFactor * 0.9));
@@ -17405,8 +17399,8 @@ function computeClimate(model, params) {
 
       const metTemp = external.temperature?.[i];
       const metRain = external.precipitation?.[i];
-      if (Number.isFinite(metTemp)) temp = lerp(temp, metTemp, clamp(Number(params.externalDataWeight ?? 1), 0, 1));
-      if (Number.isFinite(metRain)) rain = lerp(rain, metRain, clamp(Number(params.externalDataWeight ?? 1), 0, 1));
+      if (Number.isFinite(metTemp)) temp = lerp(temp, metTemp, weight);
+      if (Number.isFinite(metRain)) rain = lerp(rain, metRain, weight);
       temp += tempBias;
       temp += boundaryTemperatureOffsetC;
       temp += temperatureOffsetC;
@@ -17419,7 +17413,7 @@ function computeClimate(model, params) {
       rain += surfacePatch.precipitationDeltaMm?.[i] ?? 0;
 
       temperature[i] = temp;
-      precipitation[i] = clamp(rain, 18, 5200);
+      precipitation[i] = Number.isFinite(metRain) && weight > 0 ? Math.max(0, rain) : clamp(rain, 0, 5200);
       windUplift[i] = riseRate;
       rainShadow[i] = shadow;
       climate[i] = classifyClimate(temp, precipitation[i], h, latitude, shadow);

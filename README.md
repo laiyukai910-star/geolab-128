@@ -18,7 +18,7 @@ results are not site-specific forecasts.
 
 - [Features](#features)
 - [Feature Gallery](#feature-gallery)
-- [中文全功能指南（图层详解）](docs/USER_GUIDE.zh-CN.md)
+- 中文全功能指南（含 90 个图层）：[PDF 手册](docs/GeoLab-128-Manual.zh-CN.pdf) · [在线阅读](docs/USER_GUIDE.zh-CN.md)
 - [Example Workflow](#example-workflow)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)

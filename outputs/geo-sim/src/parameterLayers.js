@@ -71,8 +71,8 @@ export const PARAMETER_LAYERS = Object.freeze([
   layer("currentWildfireRisk", "hazards.currentWildfireRisk", "当前时刻野火风险", "—", "hazardTime", RAMPS.risk, [0, 1], "linear"),
   layer("currentLandslideRisk", "hazards.currentLandslideRisk", "当前时刻滑坡风险", "—", "hazardTime", RAMPS.risk, [0, 1], "linear"),
   layer("currentHazardIndex", "hazards.currentHazardIndex", "当前时刻综合危险度", "—", "hazardTime", RAMPS.risk, [0, 1], "linear"),
-  layer("currentProjectedVegetation", "hazards.currentProjectedVegetation", "当前时刻植被投影", "—", "hazardTime", RAMPS.growth, [0, 1], "linear"),
-  layer("projectedVegetation", "hazards.projectedVegetation", "情景末期植被投影", "—", "hazardTime", RAMPS.growth, [0, 1], "linear",
+  layer("currentProjectedVegetation", "hazards.currentProjectedVegetation", "当前植被覆盖估算", "—", "hazardTime", RAMPS.growth, [0, 1], "linear"),
+  layer("projectedVegetation", "hazards.projectedVegetation", "期末植被覆盖预测", "—", "hazardTime", RAMPS.growth, [0, 1], "linear",
     "模拟结束时的植被覆盖预测",
     "vegetation the scenario projects at the end of its simulation time"),
   // --- Channel and hillslope hydraulics, in physical units ----------------------------------------
@@ -92,7 +92,7 @@ export const PARAMETER_LAYERS = Object.freeze([
     "汇流计算中将洼地填至溢流点后的高程，非实测水位",
     "depressions raised to their spill point for routing; not a surveyed water surface"),
   // --- Flow direction ----------------------------------------------------------------------------
-  layer("flowAngle", "dInfinityAngleDeg", "流向方位角", "°", "flow", null, [0, 360], "circular"),
+  layer("flowAngle", "dInfinityAngleDeg", "D∞ 流向方位角", "°", "flow", null, [0, 360], "circular"),
   layer("flowPrimaryFraction", "dInfinityPrimaryFraction", "主流向分配比例", "—", "flow", RAMPS.fraction, [0.5, 1], "linear"),
   layer("flowSecondaryFraction", "dInfinitySecondaryFraction", "次流向分配比例", "—", "flow", RAMPS.fraction, [0, 0.5], "linear"),
   // --- Subsurface --------------------------------------------------------------------------------

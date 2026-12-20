@@ -684,19 +684,30 @@
           </div>
           <div class="field-grid">
             <label>
-              风向
+              气象预设
+              <select id="weatherScenario">
+                <option value="">选择预设</option>
+                <option value="calm">静风</option>
+                <option value="marine">暖湿海风</option>
+                <option value="dry">干热内陆风</option>
+                <option value="cold">寒冷北风</option>
+              </select>
+            </label>
+            <button type="button" id="resetWeather" style="align-self:end">恢复默认气象</button>
+            <label>
+              来风方向 (°)
               <input id="windDirection" type="number" min="0" max="359" step="1" value="270" />
             </label>
             <label>
-              风速
+              基准风速 (m/s)
               <input id="windSpeed" type="number" min="0" max="32" step="0.5" value="12" />
             </label>
             <label>
-              海平面温度
-              <input id="baseTemperature" type="number" min="-12" max="34" step="0.2" value="17.5" />
+              海平面基准气温 (°C)
+              <input id="baseTemperature" type="number" min="-12" max="34" step="0.1" value="17.5" />
             </label>
             <label>
-              湿度
+              湿润系数
               <input id="humidity" type="number" min="0.15" max="1.8" step="0.01" value="0.92" />
             </label>
             <label>
@@ -712,8 +723,12 @@
               <input id="latitude" type="number" min="-78" max="78" step="any" value="32" />
             </label>
             <label>
-              递减率 °C/km
+              气温递减率 (°C/km)
               <input id="lapseRate" type="number" min="3" max="9.8" step="0.1" value="6.2" />
+            </label>
+            <label>
+              雨影回溯距离 (km)
+              <input id="rainFetchKm" type="number" min="1" max="80" step="1" value="12" />
             </label>
           </div>
         </section>
