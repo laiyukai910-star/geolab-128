@@ -18,6 +18,7 @@ results are not site-specific forecasts.
 
 - [Features](#features)
 - [Feature Gallery](#feature-gallery)
+- [中文全功能指南（图层详解）](docs/USER_GUIDE.zh-CN.md)
 - [Example Workflow](#example-workflow)
 - [Architecture](#architecture)
 - [Getting Started](#getting-started)
@@ -213,7 +214,8 @@ python -m http.server 4174 --bind 127.0.0.1
 ```
 
 Open <http://127.0.0.1:4174/>. Static mode uses the bundled WebAssembly worker. The interface
-defaults to English and includes Simplified Chinese.
+defaults to English and includes Simplified Chinese. A complete Chinese feature guide, with a
+reference for all 90 layers, is at [docs/USER_GUIDE.zh-CN.md](docs/USER_GUIDE.zh-CN.md).
 
 ### Verification
 

@@ -132,9 +132,12 @@ function parseTable(tableName) {
     : null;
 }
 
-// Labels come from the picker markup so legend titles match what the user clicked.
+// Labels come from the picker markup so legend titles match what the user clicked. Other selects on the
+// page reuse the same token (drought is a surface-patch type before it is a layer, wildfire a disaster
+// mode), so the options are read from the layer picker itself rather than from the first match anywhere.
+const pickerMarkup = /<select id="viewMode">([\s\S]*?)<\/select>/.exec(html)?.[1] ?? html;
 const labels = new Map();
-for (const o of html.matchAll(/<option value="([a-zA-Z0-9_]+)"[^>]*>([^<]+)<\/option>/g)) {
+for (const o of pickerMarkup.matchAll(/<option value="([a-zA-Z0-9_]+)"[^>]*>([^<]+)<\/option>/g)) {
   if (!labels.has(o[1])) labels.set(o[1], o[2].trim());
 }
 
@@ -241,6 +244,18 @@ lines.push(`// Re-run \`node tools/gen-layer-keys.mjs\` after changing a colour 
 lines.push(`// if a mode it skipped has no hand-written key in LAYER_LEGENDS.`);
 lines.push(``);
 lines.push(`export const LEGACY_LAYER_KEYS = {`);
+// Diverging ramps share a neutral midpoint, but not a meaning: curvature and TPI run blue (concave) to
+// brown (convex), while the vegetation-change layer runs brown-red (loss) to green (gain).
+const DIVERGING_NOTES = {
+  timechange: {
+    note: "以 0 为中性值：棕红 = 植被减少，绿色 = 植被增加",
+    noteEn: "Zero is neutral: brown-red = vegetation loss, green = vegetation gain",
+  },
+  default: {
+    note: "以 0 为中性值，中间色为中性（蓝=凹、褐=凸）",
+    noteEn: "Zero is the neutral value and takes the middle colour (blue = concave, brown = convex)",
+  },
+};
 for (const k of emitted) {
   // LAYER_LEGENDS vocabulary: a log scale and a diverging scale are both ramps
   // (they differ in `scale` and in what the midpoint means), a wheel is a wheel.
@@ -249,12 +264,9 @@ for (const k of emitted) {
     : k.kind === "diverging" ? "ramp"
     : k.kind;
   const scale = k.kind === "log" ? "log" : "linear";
-  const note = k.kind === "diverging"
-    ? "以 0 为中性值，中间色为中性（蓝=凹、褐=凸）"
-    : k.note;
-  const noteEn = k.kind === "diverging"
-    ? "Zero is the neutral value and takes the middle colour (blue = concave, brown = convex)"
-    : k.noteEn;
+  const divergingNote = k.kind === "diverging" ? (DIVERGING_NOTES[k.mode] || DIVERGING_NOTES.default) : {};
+  const note = k.kind === "diverging" ? divergingNote.note : k.note;
+  const noteEn = k.kind === "diverging" ? divergingNote.noteEn : k.noteEn;
   const props = [`titleZh: ${esc(k.label)}`, `unitZh: ${esc(k.unit || "—")}`, `kind: ${esc(kind)}`];
   if (kind === "ramp") {
     props.push(`min: ${k.domain[0]}`, `max: ${k.domain[1]}`, `scale: ${esc(scale)}`);
