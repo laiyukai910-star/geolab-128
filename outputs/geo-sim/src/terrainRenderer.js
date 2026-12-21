@@ -25,6 +25,7 @@ import {
   buildAdaptiveInfrastructurePlacementPlan,
   buildBlockDetailAtlas,
   colorForValue,
+  createLayerDisplay,
   INFRASTRUCTURE_CODE_TYPES,
   MAP_SIZE_KM,
   SUBSURFACE_MATERIAL_CLASSES,
@@ -117,7 +118,8 @@ const TERRAIN_TILE_SEGMENTS = 128;
 const WILDLIFE_MATRIX_DUMMY = new THREE.Object3D();
 const FIRST_PHASE_LAYER_NAMES = Object.freeze(["scene-scale", "terrain-surface", "rivers", "wind-arrows"]);
 const DEFERRED_DETAIL_LAYER_NAMES = Object.freeze(["subsurface", "terrain-details", "vegetation", "wildlife", "infrastructure", "hazards"]);
-const TEMPORAL_VIEW_MODES = new Set(["hazard", "flood", "drought", "wildfire", "landslide", "builtDamage", "timechange"]);
+const TEMPORAL_VIEW_MODES = new Set(["hazard", "flood", "drought", "wildfire", "landslide", "builtDamage", "timechange",
+  "currentFloodHazard", "currentDroughtStress", "currentWildfireRisk", "currentLandslideRisk", "currentHazardIndex", "currentProjectedVegetation"]);
 const SUBSURFACE_3D_VIEW_MODES = new Set(["subsurface", "aquifer", "geostress", "subsurfaceConfidence", "undergroundRisk"]);
 const HAZARD_3D_VIEW_MODES = new Set(["hazard", "flood", "drought", "wildfire", "landslide", "timechange"]);
 const WILDLIFE_ANIMATION_INTERVAL_MS = 1000 / 30;
@@ -994,10 +996,11 @@ export class TerrainRenderer {
   updateView(viewMode, dirtyBounds = null) {
     this.viewMode = viewMode;
     if (!this.model || !this.terrainTiles?.length) return;
-    const range = terrainDirtyVertexRange(this.model, dirtyBounds);
+    this.layerDisplay = createLayerDisplay(this.model, this.params, viewMode, this.layerSettings);
+    const range = terrainDirtyVertexRange(this.model, this.layerDisplay ? null : dirtyBounds);
     const touchedTiles = selectTerrainTilesForRange(this.terrainTiles, range);
     touchedTiles.forEach((tile) => {
-      updateTerrainTileMesh(tile, this.model, this.params, viewMode, { updateHeights: false, updateColors: true });
+      updateTerrainTileMesh(tile, this.model, this.params, viewMode, { updateHeights: false, updateColors: true, display: this.layerDisplay });
     });
     this.updateSceneVisibility(this.params, viewMode);
   }
@@ -1539,7 +1542,9 @@ export class TerrainRenderer {
       shouldUpdateFull = true;
     }
 
-    const dirtyRange = shouldUpdateFull ? null : terrainDirtyVertexRange(model, dirtyBounds);
+    this.layerDisplay = createLayerDisplay(model, params, this.viewMode, this.layerSettings);
+    // A new percentile range changes the colours even on geometrically untouched tiles.
+    const dirtyRange = shouldUpdateFull || this.layerDisplay ? null : terrainDirtyVertexRange(model, dirtyBounds);
     const refreshStats = terrainRefreshStats(model, dirtyRange, TERRAIN_TILE_SEGMENTS);
     this.lastTerrainRefreshStats = refreshStats;
     const normalRange = dirtyRange && {
@@ -1554,7 +1559,7 @@ export class TerrainRenderer {
       this.terrainTileGroup.userData.lastTerrainTileStats = this.lastTerrainTileStats;
     }
     touchedTiles.forEach((tile) => {
-      updateTerrainTileMesh(tile, model, params, this.viewMode, { updateHeights: true, updateColors: true });
+      updateTerrainTileMesh(tile, model, params, this.viewMode, { updateHeights: true, updateColors: true, display: this.layerDisplay });
     });
     this.sceneVolume?.rebuild(model, params, this.terrainTiles, this.viewMode);
     if (this.sceneVolume) this.applySceneVisibility();
@@ -4737,8 +4742,9 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
           linearColor.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
           colors.setXYZ(vertex, linearColor.r, linearColor.g, linearColor.b);
         } else {
-          const [r, g, b] = colorForValue(model, params, viewMode, modelIndex);
-          colors.setXYZ(vertex, r / 255, g / 255, b / 255);
+          const [r, g, b] = options.display?.color(modelIndex) ?? colorForValue(model, params, viewMode, modelIndex);
+          linearColor.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
+          colors.setXYZ(vertex, linearColor.r, linearColor.g, linearColor.b);
         }
       }
       vertex += 1;

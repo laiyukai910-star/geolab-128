@@ -280,7 +280,7 @@ export function buildPhysicalCouplingState(model, params = {}) {
   const gates = [
     { ...gate("routed-volume-closure", "Annual flow closes at each cell and across all terminals",
       routingNetwork.volumeStatus === "pass" ? 1 : 0,
-      "Incoming discharge plus local runoff after retention and calibration equals routed discharge (m3/yr)"),
+      "Incoming discharge plus local runoff after retention and calibration plus groundwater release equals routed discharge (m3/yr)"),
       status: routingNetwork.volumeStatus },
     { ...gate("routing-acyclicity", "Flow graph has no directed cycles", routingNetwork.topologyStatus === "pass" ? 1 : 0,
       "Complete Kahn traversal of the active routing network, including receiving water cells"), status: routingNetwork.topologyStatus },

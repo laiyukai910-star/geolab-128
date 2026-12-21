@@ -1,4 +1,6 @@
 import { parameterLayerColor, parameterLayerLegend, PARAMETER_LAYERS } from "./parameterLayers.js";
+import { buildLayerDisplay } from "./layerScale.js";
+import { dailyInputFromLayers, evaluateDailyFlow } from "./dailyHydrology.js";
 import { LEGACY_LAYER_KEYS } from "./layerKeys.js";
 import { nodeAreaFactor } from "./continuousGrid.js";
 import { naturalTerrainColor } from "./terrainAppearance.js";
@@ -2072,7 +2074,7 @@ const UNCERTAINTY_METRICS = [
   { key: "outletCatchmentFractionOfLand", label: "Outlet catchment fraction", unit: "fraction" },
   { key: "simulatedOutletM3s", label: "Simulated outlet discharge", unit: "m3/s" },
   { key: "calibrationBiasPct", label: "Calibration bias", unit: "%" },
-  { key: "calibrationHydrographKge", label: "Calibration hydrograph KGE", unit: "score" },
+  { key: "calibrationHydrographKge", label: "Lumped daily holdout KGE", unit: "score" },
   { key: "infrastructureDemandToSupplyRatio", label: "Built demand/supply", unit: "ratio" },
   { key: "infrastructureRetainedFlowAnnualM3", label: "Built retained flow", unit: "m3/yr" }
 ];
@@ -2540,9 +2542,11 @@ export const LAYER_LEGENDS = Object.freeze({
   // Keys for the pre-catalogue colour modes are extracted from `colorForValue` itself
   // by work/gen-layer-keys.mjs, so each one states the ramp the map actually draws.
   ...LEGACY_LAYER_KEYS,
+  flow: { ...LEGACY_LAYER_KEYS.flow, unitZh: "km²" },
+  subsurface: { ...LEGACY_LAYER_KEYS.subsurface, unitZh: "m" },
   aspect: { titleZh: "坡向", unitZh: "°", kind: "wheel", colors: [] },
   discharge: {
-    titleZh: "河道流量", unitZh: "m³/s", kind: "ramp", min: 1000, max: 100000000, scale: "log",
+    titleZh: "河道流量", unitZh: "m³/s", kind: "ramp", min: 1000 / SECONDS_PER_YEAR, max: 100000000 / SECONDS_PER_YEAR, scale: "log",
     colors: [[62, 74, 92], [88, 168, 196], [232, 246, 250]]
   },
   streamOrder: { titleZh: "河流级别", unitZh: "级", kind: "classes", colors: STREAM_ORDER_COLORS, labels: ["无河道", "1", "2", "3", "4", "5"] },
@@ -2590,6 +2594,13 @@ export const LAYER_LEGENDS = Object.freeze({
   }
   ,...CATALOGUED_LEGENDS
 });
+
+export function createLayerDisplay(model, params, mode, settings) {
+  const key = mode === "elevation" ? { titleZh:"高程", unitZh:"m", kind:"ramp" } : LAYER_LEGENDS[mode];
+  return buildLayerDisplay(model, params, mode, key, settings, {
+    secondsPerYear: SECONDS_PER_YEAR, column: subsurfaceColumnValue, block: landscapeBlockAtCell
+  });
+}
 
 export function colorForValue(model, params, mode, i) {
   if (mode === "landscape") return model.height[i] <= params.seaLevel ? [34, 82, 125] : naturalTerrainColor(model, params, i);
@@ -4292,17 +4303,16 @@ export function buildResearchValidationGateReport(model, params = {}, context = 
   }));
 
   const hydrograph = calibration.hydrograph || null;
-  const hydrographStatus = hydrograph?.status === "ready"
-    ? (Number(hydrograph.metrics?.kge) >= 0.3 && Number(hydrograph.metrics?.nse) >= 0 ? "pass" : "warning")
-    : "warning";
+  const hydrographStatus = hydrograph?.status === "ready" && hydrograph.metrics?.skillVsBaseline > 0
+    && Number.isFinite(hydrograph.metrics?.kge) && Number.isFinite(hydrograph.metrics?.nse) ? "pass" : "warning";
   rows.push(researchValidationGate({
     group: "calibration",
     gateId: "daily_hydrograph_skill",
-    label: "日尺度水文过程拟合",
+    label: "集总日流量留出期对照",
     required: false,
     status: hydrographStatus,
-    score: hydrograph?.status === "ready" ? clamp((Number(hydrograph.metrics?.kge) + 0.2) / 1.2, 0, 1) : 0.35,
-    threshold: "KGE >= 0.3 且 NSE >= 0 时可作为过程线初步证据",
+    score: hydrographStatus === "pass" ? clamp(hydrograph.metrics.skillVsBaseline,0,1) : 0,
+    threshold: "留出期均方误差低于前期均值基准；仅检验集总模型",
     currentValue: hydrograph?.status || "missing",
     evidence: hydrograph?.metrics
       ? `paired=${hydrograph.metrics.pairedCount}; KGE=${hydrograph.metrics.kge}; NSE=${hydrograph.metrics.nse}`
@@ -20094,6 +20104,7 @@ function computeStats(model, params) {
   let highDepositionCells = 0;
   let maxFlowAccumulation = 0;
   let maxDischargeAnnualM3 = 0;
+  let outletIndex = null;
   let boundaryRunoffAnnualM3 = 0;
   let boundaryCatchmentKm2 = 0;
   let coastalRunoffAnnualM3 = 0, coastalAreaKm2 = 0, inlandRunoffAnnualM3 = 0;
@@ -20136,7 +20147,9 @@ function computeStats(model, params) {
     maxDischargeAnnualM3 = Math.max(maxDischargeAnnualM3, model.discharge[i] || 0);
     if (model.flowDivergence[i] === 0 && (model.flowAccumulation[i] > 0 || model.discharge[i] > 0)) {
       const edge = i < model.n || i >= model.height.length - model.n || i % model.n === 0 || i % model.n === model.n - 1;
-      if (i === terminal?.index || (!edge && model.height[i] > params.seaLevel)) {
+      const inland = i === terminal?.index || (!edge && model.height[i] > params.seaLevel);
+      if (!inland && (outletIndex===null || model.flowAccumulation[i]>model.flowAccumulation[outletIndex])) outletIndex=i;
+      if (inland) {
         inlandRunoffAnnualM3 += model.discharge[i];
         inlandTerminals++;
       } else if (model.height[i] <= params.seaLevel) {
@@ -20259,15 +20272,18 @@ function computeStats(model, params) {
   const divisor = Math.max(1, landCells);
   const calibrationSource = params.externalLayers?.calibration || {};
   const observedSeries = calibrationSource.observedSeries || null;
-  const observedDischargeM3s = Number(calibrationSource.observedDischargeM3s);
+  const observedDischargeM3s = observedSeries?.sites?.length>1 ? NaN : finiteNumber(calibrationSource.observedDischargeM3s);
   const observedAnnualM3 = Number.isFinite(observedDischargeM3s) ? observedDischargeM3s * SECONDS_PER_YEAR : Number.NaN;
-  const simulatedOutletM3s = maxDischargeAnnualM3 / SECONDS_PER_YEAR;
-  const drainageArea = calibrationDrainageAreaDiagnostics(calibrationSource, maxFlowAccumulation, model.areaKm2);
+  // Pair discharge and catchment at one terminal, not two unrelated global maxima.
+  const simulatedOutletAnnualM3 = outletIndex===null ? null : model.discharge[outletIndex];
+  const simulatedOutletM3s = simulatedOutletAnnualM3===null ? null : simulatedOutletAnnualM3 / SECONDS_PER_YEAR;
+  const drainageArea = calibrationDrainageAreaDiagnostics(calibrationSource,
+    outletIndex===null ? null : model.flowAccumulation[outletIndex],model.areaKm2);
   const gageLocation = calibrationLocationDiagnostics(calibrationSource, model, params);
   const calibrationComparison = calibrationComparisonDiagnostics({
     observedDischargeM3s,
     observedAnnualM3,
-    simulatedOutletAnnualM3: maxDischargeAnnualM3,
+    simulatedOutletAnnualM3,
     drainageArea,
     gageLocation
   });
@@ -20312,22 +20328,7 @@ function computeStats(model, params) {
   const durationBias = observedSeries
     ? flowDurationBiasDiagnostics(calibrationComparison.simulatedM3s ?? simulatedOutletM3s, observedSeries)
     : null;
-  const hydrograph = observedSeries
-    ? calibrationHydrographDiagnostics({
-        observedSeries,
-        metSummaries: params.externalLayers?.metSummary || [],
-        comparison: calibrationComparison,
-        waterBudget,
-        meanPrecipitationMm: meanPrecip / divisor,
-        meanActualEtMm: meanActualEt / divisor,
-        meanRunoffCoefficient: meanRunoff / divisor,
-        meanInfiltrationCapacity: meanInfiltrationCapacity / divisor,
-        meanAvailableWaterCapacityMm: meanAvailableWaterCapacity / divisor,
-        meanImperviousFraction: meanImperviousFraction / divisor,
-        meanVegetation: meanVegetation / divisor,
-        meanLeafAreaIndex: meanLeafAreaIndex / divisor
-      })
-    : null;
+  const hydrograph = observedSeries ? evaluateDailyFlow(dailyInputFromLayers(params.externalLayers)) : null;
   const calibrationAdvisor = calibrationAdvisorDiagnostics({
     calibrationSource,
     calibrationStrength: params.calibrationStrength,
@@ -20466,14 +20467,15 @@ function computeStats(model, params) {
     calibration: {
       siteCode: calibrationSource.siteCode || null,
       siteName: calibrationSource.siteName || null,
-      siteLatitude: Number.isFinite(Number(calibrationSource.siteLatitude)) ? Number(calibrationSource.siteLatitude) : null,
-      siteLongitude: Number.isFinite(Number(calibrationSource.siteLongitude)) ? Number(calibrationSource.siteLongitude) : null,
+      siteLatitude: finiteNumber(calibrationSource.siteLatitude),
+      siteLongitude: finiteNumber(calibrationSource.siteLongitude),
       runoffMultiplier: Number.isFinite(Number(calibrationSource.runoffMultiplier)) ? Number(calibrationSource.runoffMultiplier) : 1,
       dischargeScale: Number.isFinite(Number(calibrationSource.dischargeScale)) ? Number(calibrationSource.dischargeScale) : 1,
       appliedCalibrationAdvisor: calibrationSource.appliedCalibrationAdvisor || null,
       observedDischargeM3s: Number.isFinite(observedDischargeM3s) ? observedDischargeM3s : null,
       observedAnnualM3: Number.isFinite(observedAnnualM3) ? observedAnnualM3 : null,
-      simulatedOutletAnnualM3: maxDischargeAnnualM3,
+      outletIndex,
+      simulatedOutletAnnualM3,
       simulatedOutletM3s,
       comparison: calibrationComparison,
       biasM3s: calibrationComparison.biasM3s,
@@ -21274,17 +21276,16 @@ function hydrographReadinessItem(input) {
     });
   }
   const paired = Number(hydrograph.metrics?.pairedCount || hydrograph.forcing?.pairedCount || 0);
-  const kge = Number(hydrograph.metrics?.kge);
+  const kge = hydrograph.metrics?.kge;
   const score = hydrograph.status === "ready"
-    ? clamp((paired >= 365 ? 0.55 : paired >= 90 ? 0.4 : 0.25) + (Number.isFinite(kge) ? clamp((kge + 0.2) / 1.2, 0, 0.45) : 0.2), 0, 1)
-    : 0.25;
+    ? hydrograph.validation.coverage : 0;
   const nextActions = [];
   if (hydrograph.status !== "ready") nextActions.push("Import overlapping daily meteorology forcing and observed discharge samples.");
   if (Number.isFinite(kge) && kge < 0.3) nextActions.push("Improve precipitation timing, soil storage, recession, routing, or station comparability before using event-scale claims.");
   return readinessItem({
     id: "dailyHydrograph",
     group: "calibration",
-    label: "Overlapping daily hydrograph forcing",
+    label: "Holdout coverage for the lumped daily benchmark",
     weight: 4,
     required: false,
     score,
@@ -22267,14 +22268,14 @@ function round(value, decimals) {
 }
 
 function pctBias(simulated, observed) {
-  const s = Number(simulated);
-  const o = Number(observed);
+  const s = finiteNumber(simulated);
+  const o = finiteNumber(observed);
   if (!Number.isFinite(s) || !Number.isFinite(o) || o <= 0) return null;
   return ((s - o) / o) * 100;
 }
 
 function flowDurationBiasDiagnostics(simulatedM3s, observedSeries) {
-  const simulated = Number(simulatedM3s);
+  const simulated = finiteNumber(simulatedM3s);
   return {
     recordCount: observedSeries.recordCount || 0,
     startDate: observedSeries.startDate || null,
@@ -22288,263 +22289,12 @@ function flowDurationBiasDiagnostics(simulatedM3s, observedSeries) {
   };
 }
 
-function calibrationHydrographDiagnostics(input) {
-  const observed = observedHydrographSamples(input.observedSeries);
-  if (observed.length < 14) {
-    return {
-      status: "insufficient-observed-series",
-      method: "daily-conceptual-reservoir",
-      pairedCount: observed.length,
-      warnings: ["At least 14 dated discharge observations are needed for a hydrograph diagnostic."]
-    };
-  }
-
-  const forcing = dailyForcingByDate(input.metSummaries);
-  const forcedPairs = observed.filter((sample) => forcing.has(sample.date));
-  if (forcedPairs.length < Math.max(14, observed.length * 0.45)) {
-    return {
-      status: "missing-daily-forcing",
-      method: "daily-conceptual-reservoir",
-      observedCount: observed.length,
-      pairedCount: forcedPairs.length,
-      forcingRecordCount: forcing.size,
-      warnings: ["Daily meteorology forcing does not overlap enough dated discharge observations for routed hydrograph scoring."]
-    };
-  }
-
-  const modelSeries = runConceptualDailyHydrograph({
-    observed: forcedPairs,
-    forcing,
-    targetMeanM3s: input.comparison?.simulatedM3s,
-    meanPrecipitationMm: input.meanPrecipitationMm,
-    meanActualEtMm: input.meanActualEtMm,
-    meanRunoffCoefficient: input.meanRunoffCoefficient,
-    meanInfiltrationCapacity: input.meanInfiltrationCapacity,
-    meanAvailableWaterCapacityMm: input.meanAvailableWaterCapacityMm,
-    meanImperviousFraction: input.meanImperviousFraction,
-    meanVegetation: input.meanVegetation,
-    meanLeafAreaIndex: input.meanLeafAreaIndex
-  });
-  const metrics = hydrographSkillMetrics(modelSeries);
-  const observedValues = modelSeries.map((row) => row.observedM3s).sort((a, b) => a - b);
-  const simulatedValues = modelSeries.map((row) => row.simulatedM3s).sort((a, b) => a - b);
-  const first = modelSeries[0];
-  const last = modelSeries[modelSeries.length - 1];
-
-  return {
-    status: "ready",
-    method: "daily-conceptual-reservoir",
-    forcing: {
-      sourceName: forcing.sourceName || null,
-      forcingRecordCount: forcing.size,
-      pairedCount: modelSeries.length
-    },
-    period: {
-      startDate: first?.date || null,
-      endDate: last?.date || null
-    },
-    metrics,
-    flowDuration: {
-      observedP10M3s: percentileSorted(observedValues, 0.1),
-      observedP50M3s: percentileSorted(observedValues, 0.5),
-      observedP90M3s: percentileSorted(observedValues, 0.9),
-      simulatedP10M3s: percentileSorted(simulatedValues, 0.1),
-      simulatedP50M3s: percentileSorted(simulatedValues, 0.5),
-      simulatedP90M3s: percentileSorted(simulatedValues, 0.9)
-    },
-    samplePreview: modelSeries.slice(0, 12),
-    warnings: hydrographWarnings(metrics)
-  };
-}
-
-function observedHydrographSamples(observedSeries) {
-  const source = Array.isArray(observedSeries?.samples) ? observedSeries.samples : [];
-  return source
-    .map((sample) => ({
-      date: normalizedDate(sample.date),
-      observedM3s: Number(sample.dischargeM3s ?? sample.value ?? sample.flowM3s),
-      year: Number(sample.year)
-    }))
-    .filter((sample) => sample.date && Number.isFinite(sample.observedM3s) && sample.observedM3s >= 0)
-    .sort((a, b) => a.date.localeCompare(b.date));
-}
-
-function dailyForcingByDate(metSummaries) {
-  const forcing = new Map();
-  for (const summary of metSummaries || []) {
-    for (const row of summary?.dailySeries || []) {
-      const date = normalizedDate(row.date);
-      if (!date) continue;
-      const current = forcing.get(date) || { date, precipitationMm: 0, temperatureValues: [], sourceNames: new Set() };
-      const precipitation = Number(row.precipitationMm);
-      if (Number.isFinite(precipitation) && precipitation > 0) current.precipitationMm += precipitation;
-      const temperature = Number(row.temperatureC);
-      if (Number.isFinite(temperature)) current.temperatureValues.push(temperature);
-      if (summary.sourceName) current.sourceNames.add(summary.sourceName);
-      forcing.set(date, current);
-    }
-  }
-  const compact = new Map();
-  const sourceNames = new Set();
-  for (const [date, row] of forcing.entries()) {
-    for (const name of row.sourceNames) sourceNames.add(name);
-    compact.set(date, {
-      date,
-      precipitationMm: row.precipitationMm,
-      temperatureC: row.temperatureValues.length ? hydroMean(row.temperatureValues) : null
-    });
-  }
-  compact.sourceName = Array.from(sourceNames).join(" + ");
-  return compact;
-}
-
-function runConceptualDailyHydrograph(input) {
-  const targetMean = Number(input.targetMeanM3s);
-  const meanObserved = hydroMean(input.observed.map((row) => row.observedM3s));
-  const outletMean = Number.isFinite(targetMean) && targetMean > 0 ? targetMean : meanObserved;
-  const annualPrecipMm = Math.max(1, Number(input.meanPrecipitationMm) || 900);
-  const annualEtMm = Math.max(0, Number(input.meanActualEtMm) || annualPrecipMm * 0.42);
-  const awcMm = clamp(Number(input.meanAvailableWaterCapacityMm) || 120, 25, 420);
-  const runoffCoefficient = clamp(Number(input.meanRunoffCoefficient) || 0.25, 0.03, 0.95);
-  const infiltration = clamp(Number(input.meanInfiltrationCapacity) || 0.35, 0, 1);
-  const impervious = clamp(Number(input.meanImperviousFraction) || 0.05, 0, 0.98);
-  const vegetation = clamp(Number(input.meanVegetation) || 0.45, 0, 1);
-  const lai = clamp(Number(input.meanLeafAreaIndex) || 1.5, 0, 8);
-  const quickFraction = clamp(0.08 + runoffCoefficient * 0.42 + impervious * 0.34 - infiltration * 0.18 - vegetation * 0.08, 0.03, 0.82);
-  const recession = clamp(0.72 + infiltration * 0.18 + vegetation * 0.04 - impervious * 0.12, 0.55, 0.94);
-  const baseRechargeFraction = clamp(0.06 + infiltration * 0.18 + lai * 0.01, 0.04, 0.34);
-  let soilStore = awcMm * 0.45;
-  let baseStore = outletMean * 0.4;
-  const raw = [];
-
-  for (const sample of input.observed) {
-    const forcing = input.forcing.get(sample.date);
-    const precip = Math.max(0, Number(forcing?.precipitationMm) || 0);
-    const temp = Number(forcing?.temperatureC);
-    const temperatureFactor = Number.isFinite(temp) ? clamp((temp + 5) / 28, 0.15, 1.55) : 1;
-    const dailyEt = (annualEtMm / 365) * temperatureFactor * clamp(0.72 + vegetation * 0.34 + lai * 0.035, 0.5, 1.45);
-    soilStore = clamp(soilStore + precip * (1 - quickFraction * 0.35) - dailyEt, 0, awcMm * 1.8);
-    const saturation = clamp(soilStore / Math.max(1, awcMm), 0, 1.8);
-    const excess = Math.max(0, soilStore - awcMm);
-    const eventRunoffMm = precip * quickFraction * (0.45 + saturation * 0.55) + excess * 0.28;
-    soilStore = Math.max(0, soilStore - excess * 0.28);
-    const rechargeMm = Math.max(0, precip - eventRunoffMm) * baseRechargeFraction * clamp(0.8 + saturation * 0.25, 0.7, 1.35);
-    baseStore = baseStore * recession + rechargeMm * runoffCoefficient;
-    const index = Math.max(0.000001, eventRunoffMm + baseStore * 0.06 + (annualPrecipMm / 365) * runoffCoefficient * 0.05);
-    raw.push({
-      date: sample.date,
-      observedM3s: sample.observedM3s,
-      forcingPrecipMm: round(precip, 3),
-      forcingTempC: Number.isFinite(temp) ? round(temp, 2) : null,
-      responseIndex: index
-    });
-  }
-
-  const indexMean = hydroMean(raw.map((row) => row.responseIndex));
-  const scale = outletMean / Math.max(0.000001, indexMean);
-  return raw.map((row) => ({
-    date: row.date,
-    observedM3s: round(row.observedM3s, 4),
-    simulatedM3s: round(row.responseIndex * scale, 4),
-    forcingPrecipMm: row.forcingPrecipMm,
-    forcingTempC: row.forcingTempC
-  }));
-}
-
-function hydrographSkillMetrics(series) {
-  const observed = series.map((row) => Number(row.observedM3s));
-  const simulated = series.map((row) => Number(row.simulatedM3s));
-  const meanObserved = hydroMean(observed);
-  const meanSimulated = hydroMean(simulated);
-  const stdObserved = hydroStd(observed, meanObserved);
-  const stdSimulated = hydroStd(simulated, meanSimulated);
-  const correlation = hydroCorrelation(observed, simulated, meanObserved, meanSimulated, stdObserved, stdSimulated);
-  const alpha = stdObserved > 0 ? stdSimulated / stdObserved : null;
-  const beta = meanObserved > 0 ? meanSimulated / meanObserved : null;
-  const kge = Number.isFinite(correlation) && Number.isFinite(alpha) && Number.isFinite(beta)
-    ? 1 - Math.sqrt((correlation - 1) ** 2 + (alpha - 1) ** 2 + (beta - 1) ** 2)
-    : null;
-  const nse = hydroNse(observed, simulated, meanObserved);
-  const rmse = Math.sqrt(hydroMean(observed.map((value, index) => (simulated[index] - value) ** 2)));
-  return {
-    pairedCount: series.length,
-    meanObservedM3s: round(meanObserved, 4),
-    meanSimulatedM3s: round(meanSimulated, 4),
-    biasPct: pctBias(meanSimulated, meanObserved),
-    correlation: Number.isFinite(correlation) ? round(correlation, 4) : null,
-    variabilityRatio: Number.isFinite(alpha) ? round(alpha, 4) : null,
-    biasRatio: Number.isFinite(beta) ? round(beta, 4) : null,
-    kge: Number.isFinite(kge) ? round(kge, 4) : null,
-    nse: Number.isFinite(nse) ? round(nse, 4) : null,
-    rmseM3s: round(rmse, 4),
-    rmsePctOfMean: meanObserved > 0 ? round((rmse / meanObserved) * 100, 2) : null
-  };
-}
-
-function hydrographWarnings(metrics) {
-  const warnings = [];
-  if (Number.isFinite(Number(metrics.kge)) && metrics.kge < 0.3) {
-    warnings.push("Daily hydrograph KGE is low; timing, variability, or water-balance bias requires forcing/routing review.");
-  }
-  if (Number.isFinite(Number(metrics.nse)) && metrics.nse < 0) {
-    warnings.push("Daily hydrograph NSE is below zero; the simulated time series is weaker than using the observed mean.");
-  }
-  if (Number.isFinite(Number(metrics.rmsePctOfMean)) && metrics.rmsePctOfMean > 80) {
-    warnings.push("Daily hydrograph RMSE is high relative to mean discharge.");
-  }
-  return warnings;
-}
-
-function hydrographScore(hydrograph) {
-  if (!hydrograph || hydrograph.status !== "ready") return 0.28;
-  const kge = Number(hydrograph.metrics?.kge);
-  if (!Number.isFinite(kge)) return 0.3;
-  return clamp((kge + 0.41) / 1.41, 0.05, 1);
-}
-
-function hydroMean(values) {
-  const finite = values.map(Number).filter(Number.isFinite);
-  if (!finite.length) return Number.NaN;
-  return finite.reduce((sum, value) => sum + value, 0) / finite.length;
-}
-
-function hydroStd(values, meanValue = hydroMean(values)) {
-  const finite = values.map(Number).filter(Number.isFinite);
-  if (finite.length < 2 || !Number.isFinite(meanValue)) return 0;
-  const variance = finite.reduce((sum, value) => sum + (value - meanValue) ** 2, 0) / (finite.length - 1);
-  return Math.sqrt(Math.max(0, variance));
-}
-
-function hydroCorrelation(a, b, meanA, meanB, stdA, stdB) {
-  if (a.length !== b.length || a.length < 2 || stdA <= 0 || stdB <= 0) return null;
-  let sum = 0;
-  for (let i = 0; i < a.length; i += 1) sum += (a[i] - meanA) * (b[i] - meanB);
-  return sum / ((a.length - 1) * stdA * stdB);
-}
-
-function hydroNse(observed, simulated, meanObserved) {
-  if (observed.length !== simulated.length || observed.length < 2 || !Number.isFinite(meanObserved)) return null;
-  let numerator = 0;
-  let denominator = 0;
-  for (let i = 0; i < observed.length; i += 1) {
-    numerator += (simulated[i] - observed[i]) ** 2;
-    denominator += (observed[i] - meanObserved) ** 2;
-  }
-  return denominator > 0 ? 1 - numerator / denominator : null;
-}
-
-function normalizedDate(value) {
-  if (!value) return null;
-  const match = String(value).match(/^(\d{4}-\d{2}-\d{2})/);
-  return match ? match[1] : null;
-}
-
 function calibrationComparisonDiagnostics(input) {
   const observedM3s = Number(input.observedDischargeM3s);
   const observedAnnualM3 = Number(input.observedAnnualM3);
-  const outletAnnualM3 = Number(input.simulatedOutletAnnualM3);
+  const outletAnnualM3 = finiteNumber(input.simulatedOutletAnnualM3);
   const outletM3s = Number.isFinite(outletAnnualM3) ? outletAnnualM3 / SECONDS_PER_YEAR : Number.NaN;
-  const gageAnnualM3 = Number(input.gageLocation?.nearestRiverDischargeAnnualM3);
+  const gageAnnualM3 = finiteNumber(input.gageLocation?.nearestRiverDischargeAnnualM3);
   const gageM3s = Number.isFinite(gageAnnualM3) ? gageAnnualM3 / SECONDS_PER_YEAR : Number.NaN;
   const canCompareObserved = Number.isFinite(observedM3s) && observedM3s > 0;
   const canUseGage = canUseGageCalibrationComparison(input.gageLocation);
@@ -22566,11 +22316,11 @@ function calibrationComparisonDiagnostics(input) {
   const hasSimulated = Number.isFinite(simulatedM3s) && simulatedM3s > 0;
 
   return {
-    status: canCompareObserved ? "ready" : "missing-observed-discharge",
+    status: !canCompareObserved ? "missing-observed-discharge" : hasSimulated ? "ready" : "missing-simulated-discharge",
     comparisonSource,
     reason: canUseGage
       ? "calibration gage is close enough to a modeled channel and catchment area is comparable"
-      : "using model outlet because the gage-to-channel match is missing, distant, or not area-comparable",
+      : "largest external catchment outlet, when present; diagnostic only without a comparable channel match",
     observedDischargeM3s: canCompareObserved ? observedM3s : null,
     observedAnnualM3: Number.isFinite(observedAnnualM3) ? observedAnnualM3 : null,
     simulatedAnnualM3: Number.isFinite(simulatedAnnualM3) ? simulatedAnnualM3 : null,
@@ -22586,26 +22336,26 @@ function calibrationComparisonDiagnostics(input) {
     nearestChannelBiasPct: gageBiasPct,
     comparisonAreaBiasPct,
     spatialComparability,
-    automaticUpdateAllowed: canCompareObserved && hasSimulated && spatialComparability.score >= 0.55
+    automaticUpdateAllowed: canCompareObserved && hasSimulated && canUseGage && spatialComparability.score >= 0.55
   };
 }
 
 function canUseGageCalibrationComparison(gageLocation) {
   if (!gageLocation || gageLocation.insideAoi === false) return false;
   if (!["on-modeled-channel", "near-modeled-channel"].includes(gageLocation.status)) return false;
-  if (!Number.isFinite(Number(gageLocation.nearestRiverDischargeAnnualM3))) return false;
-  const areaBias = Number(gageLocation.nearestRiverAreaBiasPct);
-  return !Number.isFinite(areaBias) || Math.abs(areaBias) <= 35;
+  if (!Number.isFinite(gageLocation.nearestRiverDischargeAnnualM3)) return false;
+  const areaBias = gageLocation.nearestRiverAreaBiasPct;
+  return Number.isFinite(areaBias) && Math.abs(areaBias) <= 35;
 }
 
 function calibrationSpatialComparability(input) {
-  const areaBiasAbs = Number.isFinite(Number(input.comparisonAreaBiasPct)) ? Math.abs(Number(input.comparisonAreaBiasPct)) : null;
+  const areaBiasAbs = Number.isFinite(input.comparisonAreaBiasPct) ? Math.abs(input.comparisonAreaBiasPct) : Infinity;
   if (input.source === "nearest-modeled-channel") {
     const status = input.gageLocation?.status || "missing-site-location";
-    if (status === "on-modeled-channel" && (areaBiasAbs === null || areaBiasAbs <= 15)) {
+    if (status === "on-modeled-channel" && areaBiasAbs <= 15) {
       return { class: "good", score: 1, status, areaBiasPct: input.comparisonAreaBiasPct };
     }
-    if (["on-modeled-channel", "near-modeled-channel"].includes(status) && (areaBiasAbs === null || areaBiasAbs <= 35)) {
+    if (["on-modeled-channel", "near-modeled-channel"].includes(status) && areaBiasAbs <= 35) {
       return { class: "usable-with-caution", score: 0.72, status, areaBiasPct: input.comparisonAreaBiasPct };
     }
     return { class: "poor-match", score: 0.12, status, areaBiasPct: input.comparisonAreaBiasPct };
@@ -22629,14 +22379,16 @@ function calibrationSpatialComparability(input) {
 function calibrationAdvisorDiagnostics(input) {
   const comparison = input.comparison || {};
   if (comparison.status !== "ready") {
+    const missingModel = comparison.status === "missing-simulated-discharge";
     return {
       status: "not-calibrated",
-      qualityClass: "no-observed-discharge",
+      qualityClass: missingModel ? "no-simulated-discharge" : "no-observed-discharge",
       overallScore: null,
       comparisonSource: comparison.comparisonSource || null,
       componentScores: {},
       parameterSuggestion: null,
-      warnings: ["Observed discharge is missing; import a scalar or time-series discharge record before calibration."],
+      warnings: [missingModel ? "No positive discharge at a comparable channel or external outlet."
+        : "Observed discharge is missing; import a scalar or time-series discharge record before calibration."],
       nextChecks: ["Add gage discharge, drainage area, and station latitude/longitude metadata."]
     };
   }
@@ -22647,7 +22399,6 @@ function calibrationAdvisorDiagnostics(input) {
     stationLocation: stationLocationScore(input.gageLocation),
     recordLength: calibrationRecordScore(input.observedSeries),
     flowDurationShape: flowDurationScore(input.durationBias),
-    hydrographShape: hydrographScore(input.hydrograph),
     waterBudgetClosure: waterBudgetScore(input.waterBudget)
   };
   const overallScore = weightedScore([
@@ -22656,7 +22407,6 @@ function calibrationAdvisorDiagnostics(input) {
     [componentScores.stationLocation, 0.16],
     [componentScores.recordLength, 0.12],
     [componentScores.flowDurationShape, 0.08],
-    [componentScores.hydrographShape, 0.1],
     [componentScores.waterBudgetClosure, 0.1]
   ]);
   const parameterSuggestion = calibrationParameterSuggestion(input.calibrationSource, comparison, input.calibrationStrength);
@@ -22677,6 +22427,7 @@ function calibrationAdvisorDiagnostics(input) {
 }
 
 function calibrationParameterSuggestion(calibrationSource, comparison, calibrationStrength = 1) {
+  if (!comparison.automaticUpdateAllowed) return null;
   const observed = Number(comparison.observedDischargeM3s);
   const simulated = Number(comparison.simulatedM3s);
   if (!Number.isFinite(observed) || !Number.isFinite(simulated) || observed <= 0 || simulated <= 0) return null;
@@ -22735,7 +22486,7 @@ function calibrationAdvisorWarnings(input, scores, suggestion) {
   if (input.hydrograph?.status === "missing-daily-forcing") {
     warnings.push("Daily hydrograph scoring is unavailable because daily meteorology forcing does not overlap the observed discharge record.");
   }
-  if (input.hydrograph?.status === "ready" && (scores.hydrographShape ?? 1) < 0.45) {
+  if (input.hydrograph?.status === "ready" && input.hydrograph.metrics.skillVsBaseline <= 0) {
     warnings.push("Daily hydrograph shape score is weak; inspect precipitation timing, soil storage, recession, and routing assumptions.");
   }
   if ((scores.waterBudgetClosure ?? 1) < 0.4) {
@@ -22778,6 +22529,7 @@ function calibrationQualityClass(score, comparison, warnings) {
 }
 
 function scorePercentError(value, good, usable, poor) {
+  if (finiteNumber(value)===null) return 0.25;
   const abs = Math.abs(Number(value));
   if (!Number.isFinite(abs)) return 0.25;
   if (abs <= good) return 1;
@@ -22815,7 +22567,7 @@ function flowDurationScore(durationBias) {
     durationBias.medianBiasPct,
     durationBias.p10BiasPct,
     durationBias.p90BiasPct
-  ].filter((value) => Number.isFinite(Number(value))).map((value) => Math.abs(Number(value)));
+  ].filter(Number.isFinite).map(Math.abs);
   if (!biases.length) return 0.3;
   return scorePercentError(biases.reduce((sum, value) => sum + value, 0) / biases.length, 20, 55, 130);
 }
@@ -22846,8 +22598,8 @@ function mapScoreObject(scores) {
 }
 
 function calibrationLocationDiagnostics(calibrationSource, model, params) {
-  const lat = Number(calibrationSource?.siteLatitude);
-  const lon = Number(calibrationSource?.siteLongitude);
+  const lat = finiteNumber(calibrationSource?.siteLatitude);
+  const lon = finiteNumber(calibrationSource?.siteLongitude);
   const warnings = [];
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) {
     return {
@@ -22969,8 +22721,8 @@ function nearestRiverSegmentDiagnostics(model, point) {
         toIndex: segment.to,
         nearestCellIndex,
         nearestCellKm: indexToPoint(nearestCellIndex, model.n, model.cellSizeKm),
-        catchmentKm2: Number(segment.catchment),
-        dischargeAnnualM3: Number(segment.discharge),
+        catchmentKm2: model.flowAccumulation[nearestCellIndex],
+        dischargeAnnualM3: model.discharge[nearestCellIndex],
         streamOrder: Number(segment.order)
       };
     }
@@ -23015,7 +22767,7 @@ function calibrationDrainageAreaDiagnostics(calibrationSource, modelOutletCatchm
   const contributingDrainageAreaKm2 = Number(calibrationSource?.contributingDrainageAreaKm2);
   const referenceAreaKm2 = calibrationReferenceDrainageAreaKm2(calibrationSource);
   const areaBiasPct = pctBias(modelOutletCatchmentKm2, referenceAreaKm2);
-  const ratio = Number.isFinite(referenceAreaKm2) && referenceAreaKm2 > 0 ? modelOutletCatchmentKm2 / referenceAreaKm2 : null;
+  const ratio = Number.isFinite(modelOutletCatchmentKm2) && Number.isFinite(referenceAreaKm2) && referenceAreaKm2 > 0 ? modelOutletCatchmentKm2 / referenceAreaKm2 : null;
   return {
     gageDrainageAreaKm2: Number.isFinite(gageDrainageAreaKm2) ? gageDrainageAreaKm2 : null,
     contributingDrainageAreaKm2: Number.isFinite(contributingDrainageAreaKm2) ? contributingDrainageAreaKm2 : null,
@@ -23029,7 +22781,7 @@ function calibrationDrainageAreaDiagnostics(calibrationSource, modelOutletCatchm
 }
 
 function drainageAreaComparability(areaBiasPct) {
-  if (!Number.isFinite(Number(areaBiasPct))) return "missing-gage-area";
+  if (!Number.isFinite(areaBiasPct)) return "missing-gage-area";
   const abs = Math.abs(Number(areaBiasPct));
   if (abs <= 15) return "good";
   if (abs <= 35) return "usable-with-caution";

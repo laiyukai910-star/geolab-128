@@ -95,7 +95,7 @@ for (const [value, reason] of UNIFORM_WITHOUT_SCENARIO) {
 // The new parameter layers must carry a key, and the key must describe the same range the colours use:
 // a ramp narrower than its field saturates, and one much wider wastes most of its span.
 const LAYER_FIELDS = {
-  discharge: source => source.discharge,
+  discharge: source => Float64Array.from(source.discharge, annual => annual / 31_557_600),
   streamPower: source => source.hydraulics.streamPowerWm2,
   eventRunoff: source => source.hydroBudget.nrcsEventRunoffRatio,
   curveNumber: source => source.surface.curveNumber,

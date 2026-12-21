@@ -4,6 +4,11 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- **Rust and WebAssembly:** Preserve groundwater release in the compact layer transfer and reconcile surface and groundwater contributions independently at every routing node. Reject inconsistent baseflow totals and nonannual budgets before applying annual layers.
+- **Map layers:** Use unlit analytical colours in 3D, a shared 2D/3D scale, a histogram and per-layer range locks. Added area above a threshold, JSON statistics and ASCII grid exports. Corrected units for mean discharge, accumulated area and depth to bedrock.
+- **Daily flow:** Added a separate rainfall-runoff benchmark with chronological holdout scores, daily balances, CSV and JSON. Includes an offline USGS/NOAA example. Daily imports retain long records and distinguish gaps from dry days.
+- **Gauge matching:** Compare flow and area at the same node. Scalar adjustments require a nearby channel with a documented, comparable catchment area. A fallback outlet or a daily benchmark cannot authorize an adjustment.
+
 - **Hydrology:** Sum external discharge across all boundary and coastal terminals, separate inland sinks, and preserve the maximum cell discharge as a distinct diagnostic. A new routing check audits annual volume at each node, including retention and calibration.
 - **Storm scenarios:** Set a storm depth of 0–500 mm or use automatic rainfall. Storm flood and compound scenarios now update the event runoff layer independently of the annual partition. The water ledger JSON includes both budgets and audit residuals.
 

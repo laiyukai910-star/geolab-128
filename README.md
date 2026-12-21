@@ -58,6 +58,12 @@ results are not site-specific forecasts.
   **Evolve river bed** runs four passes and maps net scour and deposition. The CSV reports
   signed volumes and area-averaged elevation changes at affected nodes.
   [How widths, water levels and bed changes are estimated](docs/v1-readiness/RIVER_RECONSTRUCTION.md).
+- **Daily flow evaluation:** Plot observed and simulated discharge together. Choose the holdout
+  date, inspect missing days and compare errors against the earlier period's mean. The
+  [Difficult Run example](docs/DAILY_FLOW.md) includes three years of weather and gauge data.
+- **Raster analysis:** Select a quantitative layer to see its distribution. Lock the range before
+  changing a scenario, measure the area above a threshold and export the values or binary mask
+  as an ASCII grid in local metres. Colour clipping never changes the exported values.
 - **Underground:** Import lithology and groundwater-depth data. Inspect strata, geological
   sections, aquifer indicators, stress and confidence. The cave view is illustrative geometry;
   it does not solve cave flow.

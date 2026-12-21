@@ -99,7 +99,7 @@ export function renderOverview(s){
     ["演算年份|Year",s.timeProgression&&format(s.timeProgression.currentYear??s.timeProgression.years)+" / "+format(s.timeProgression.years)],
     ["图形|Graphics",gpu?.webglVersion],["GPU|GPU",gpu&&label(gpu.hardwareAccelerated===false?"兼容|Fallback":"硬件|Hardware")],
     ["校准偏差|Bias",format(cal?.biasPct,1,"%")],["校准评分|Score",index(cal?.advisor?.overallScore)],
-    ["KGE|KGE",index(cal?.hydrograph?.metrics?.kge)],["面积差|Area bias",format(cal?.drainageArea?.areaBiasPct,1,"%")],
+    ["留出 KGE|Holdout KGE",index(cal?.hydrograph?.metrics?.kge)],["面积差|Area bias",format(cal?.drainageArea?.areaBiasPct,1,"%")],
     ["站河距|Gauge",format(cal?.gageLocation?.nearestRiverDistanceKm,2," km")],["比对来源|Source",cal?.comparison?.comparisonSource?comparisonSourceName(cal.comparison.comparisonSource):null]]);
   target.replaceChildren(content);
 }

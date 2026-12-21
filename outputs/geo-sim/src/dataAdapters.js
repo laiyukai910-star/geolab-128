@@ -849,7 +849,7 @@ function parseMeteorologyTimeSeries(body, idx, sourceName) {
     if (Number.isFinite(annualPrecip)) {
       bucket.precip += annualPrecip;
       bucket.precipCount += 1;
-    } else if (Number.isFinite(dailyPrecip)) {
+    } else if (Number.isFinite(dailyPrecip) && dailyPrecip>=0) {
       bucket.precip += dailyPrecip;
       bucket.precipCount += 1;
     }
@@ -874,7 +874,7 @@ function parseMeteorologyTimeSeries(body, idx, sourceName) {
       dailySeries.push({
         date,
         year,
-        precipitationMm: Number.isFinite(dailyPrecip) ? dailyPrecip : null,
+        precipitationMm: Number.isFinite(dailyPrecip) && dailyPrecip>=0 ? dailyPrecip : null,
         temperatureC: Number.isFinite(temp) ? temp : null,
         windSpeedMs: Number.isFinite(windSpeed) ? windSpeed : windVector?.speed ?? null,
         windFromDeg: Number.isFinite(windDirection) ? windDirection : windVector?.direction ?? null
@@ -897,7 +897,7 @@ function parseMeteorologyTimeSeries(body, idx, sourceName) {
   }
 
   const parsed = { sources: [sourceName] };
-  const compactDaily = compactDailySeries(dailySeries, 5000);
+  const compactDaily = compactDailySeries(dailySeries);
   const summary = {
     sourceName,
     type: "meteorology-time-series",
@@ -1070,19 +1070,21 @@ function parseGriddedMeteorologyTimeSeries(body, idx, xKey, yKey, sourceName) {
     circularWindDirectionDeg: circularMean(Array.from(windDirection).filter(Number.isFinite)),
     annualPrecipitationSeries,
     boundaryStatistics: summarizeMeteorologyBoundarySeries(dailySeries, annualPrecipitationSeries),
-    dailySeries: compactDailySeries(dailySeries, 5000)
+    dailySeries: compactDailySeries(dailySeries)
   };
   return parsed;
 }
 
 function parseCalibrationCSV(body, idx, sourceName) {
+  const stations = new Set(body.map(row=>String(row[idx.site_code] || row[idx.station_id] || "").trim()).filter(Boolean));
+  if (stations.size>1) throw new Error("Multiple gauges: import one site per discharge series.");
   const values = [];
   const dated = [];
   for (const row of body) {
     let value = numberFromColumns(row, idx, ["observed_discharge_m3s", "discharge_m3s", "flow_m3s", "q_m3s", "streamflow_m3s"]);
     const cfs = numberFromColumns(row, idx, ["discharge_cfs", "flow_cfs", "q_cfs", "00060"]);
     if (!Number.isFinite(value) && Number.isFinite(cfs)) value = cfs * 0.028316846592;
-    if (!Number.isFinite(value)) continue;
+    if (!Number.isFinite(value) || value<0) continue;
     values.push(value);
     dated.push({ date: rowDate(row, idx), year: rowYear(row, idx), value });
   }
@@ -1111,7 +1113,6 @@ function parseCalibrationCSV(body, idx, sourceName) {
   ]) {
     if (key in idx) scalar[key] = body[0]?.[idx[key]];
   }
-  if (!values.length && "observed_discharge_m3s" in idx) scalar.observed_discharge_m3s = body[0]?.[idx.observed_discharge_m3s];
   const summary = summarizeObservedDischarge(values, dated, sourceName);
   return {
     sources: [sourceName],
@@ -1145,11 +1146,11 @@ function summarizeObservedDischarge(values, dated, sourceName) {
     p10DischargeM3s: quantile(sorted, 0.1),
     p90DischargeM3s: quantile(sorted, 0.9),
     annualMeans,
-    samples: compactObservedSamples(dated, 5000)
+    samples: compactObservedSamples(dated)
   };
 }
 
-function compactObservedSamples(dated, limit) {
+function compactObservedSamples(dated) {
   return compactDailySeries(
     dated
       .filter((item) => Number.isFinite(Number(item.value)))
@@ -1157,12 +1158,11 @@ function compactObservedSamples(dated, limit) {
         date: item.date || null,
         year: Number.isFinite(item.year) ? item.year : yearFromDate(item.date),
         dischargeM3s: Number(item.value)
-      })),
-    limit
+      }))
   );
 }
 
-function compactDailySeries(series, limit) {
+function compactDailySeries(series) {
   if (!Array.isArray(series) || !series.length) return [];
   const clean = series
     .filter((item) => item && (item.date || Number.isFinite(Number(item.year))))
@@ -1171,18 +1171,14 @@ function compactDailySeries(series, limit) {
       date: item.date ? String(item.date).slice(0, 10) : null
     }))
     .sort((a, b) => String(a.date || a.year || "").localeCompare(String(b.date || b.year || "")));
-  if (clean.length <= limit) return clean;
-  const step = clean.length / limit;
-  const sampled = [];
-  for (let i = 0; i < limit; i += 1) sampled.push(clean[Math.floor(i * step)]);
-  return sampled;
+  return clean;
 }
 
 function annualPrecipitationRowsFromDailySeries(series) {
   const yearly = new Map();
   for (const row of series || []) {
     const year = Number(row.year ?? yearFromDate(row.date));
-    const precipitation = Number(row.precipitationMm);
+    const precipitation = Number(row.precipitationMm ?? NaN);
     if (!Number.isFinite(year) || !Number.isFinite(precipitation)) continue;
     const bucket = yearly.get(year) || { year, precipitationMm: 0, wetDayCount: 0, recordCount: 0 };
     bucket.precipitationMm += Math.max(0, precipitation);
@@ -1198,10 +1194,10 @@ function summarizeMeteorologyBoundarySeries(series, annualPrecipitationSeries = 
     .map((row) => ({
       date: row.date ? String(row.date).slice(0, 10) : null,
       year: Number(row.year ?? yearFromDate(row.date)),
-      precipitationMm: Number(row.precipitationMm),
-      temperatureC: Number(row.temperatureC),
-      windSpeedMs: Number(row.windSpeedMs),
-      windFromDeg: Number(row.windFromDeg)
+      precipitationMm: Number(row.precipitationMm ?? NaN),
+      temperatureC: Number(row.temperatureC ?? NaN),
+      windSpeedMs: Number(row.windSpeedMs ?? NaN),
+      windFromDeg: Number(row.windFromDeg ?? NaN)
     }))
     .filter((row) => row.date || Number.isFinite(row.year))
     .sort((a, b) => String(a.date || a.year).localeCompare(String(b.date || b.year)));
@@ -1216,7 +1212,7 @@ function summarizeMeteorologyBoundarySeries(series, annualPrecipitationSeries = 
   const heavyRainDayCount = clean.reduce((sum, row) => sum + (Number(row.precipitationMm) >= 25 ? 1 : 0), 0);
   const hotDayCount = clean.reduce((sum, row) => sum + (Number(row.temperatureC) >= 30 ? 1 : 0), 0);
   const freezeDayCount = clean.reduce((sum, row) => sum + (Number(row.temperatureC) <= 0 ? 1 : 0), 0);
-  const drySpellMaxDays = maxConsecutiveDays(clean, (row) => !Number.isFinite(row.precipitationMm) || row.precipitationMm < 1);
+  const drySpellMaxDays = maxConsecutiveDays(clean, (row) => Number.isFinite(row.precipitationMm) && row.precipitationMm < 1);
   return {
     recordCount: clean.length,
     startDate: clean.find((row) => row.date)?.date || null,
@@ -1245,8 +1241,12 @@ function summarizeMeteorologyBoundarySeries(series, annualPrecipitationSeries = 
 function maxConsecutiveDays(rows, predicate) {
   let current = 0;
   let max = 0;
+  let previous = NaN;
   for (const row of rows || []) {
-    if (predicate(row)) {
+    const day = Date.parse(row.date);
+    if (day-previous!==86400000) current=0;
+    previous=day;
+    if (Number.isFinite(day) && predicate(row)) {
       current += 1;
       max = Math.max(max, current);
     } else {
@@ -1416,7 +1416,7 @@ function firstNestedValue(value, key) {
 
 function dischargeToM3s(value, unitCode, parameterCode) {
   const n = Number(value);
-  if (!Number.isFinite(n) || n <= -99990) return Number.NaN;
+  if (value==null || String(value).trim()==="" || !Number.isFinite(n) || n<0) return Number.NaN;
   return usesCfs(unitCode, parameterCode) ? n * 0.028316846592 : n;
 }
 

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { auditRoutingNetwork } from "../src/routingAudit.js";
 import { readFile } from "node:fs/promises";
 import { buildBackendScenario } from "../src/backendClient.js";
 import { buildModel, createDefaultParams, refreshModelAfterKernelIntegration } from "../src/geoEngine.js";
@@ -45,7 +46,8 @@ const state = applyRustAuthoritativeSurfaceLayers(model, {
   report: envelope.report
 }, { seaLevel: Number(params.seaLevel) });
 assert.equal(state.status, "applied");
-assert.equal(state.appliedLayers.length, 13);
+assert.equal(state.appliedLayers.length, 14);
+assert.ok(state.appliedLayers.includes("groundwater-baseflow"));
 assert.equal(model.flowRouting, "mfd");
 assert.notEqual(model.receiver, previousReceiver);
 assert.equal(model.rustFlowTargets.offsets.length, model.n * model.n + 1);
@@ -93,6 +95,17 @@ for (let index = 0; index < model.height.length; index += 1) {
 assert.equal(model.lastUpdateMode, "rust-authoritative");
 assert.equal(model.stats.rustAuthoritative.status, "applied");
 assert.equal(model.physicalCoupling.summary.failedGateCount, 0);
+const routed = model.physicalCoupling.routingNetwork;
+assert.equal(routed.volumeStatus, "pass");
+assert.ok(routed.volume.baseflowM3 > 0);
+assert.ok(Math.abs(routed.volume.baseflowM3 - envelope.report.subsurfaceBudget.baseflowM3) < 1e-5);
+const damaged = { ...model, hydroBudget: { ...model.hydroBudget, groundwaterBaseflowMm: new Float64Array(model.n**2) } };
+assert.equal(auditRoutingNetwork(damaged, params.seaLevel).volumeStatus, "fail");
+for (const [altered,reason] of [[{durationDays:30},/365-day/],
+  [{groundwaterBaseflowMm:Array(model.n**2).fill(0)},/groundwater baseflow/]]) {
+  const invalid = {...envelope.report,authoritativeSurfaceLayers:{...envelope.report.authoritativeSurfaceLayers,...altered}};
+  assert.throws(()=>applyRustAuthoritativeSurfaceLayers(model,{report:invalid}),reason);
+}
 assert.ok(model.riverSegments.length > 0);
 
 const rejectedModel = buildModel(params);

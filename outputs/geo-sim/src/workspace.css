@@ -33,6 +33,28 @@ kbd{margin-left:auto;padding:2px 5px;border:1px solid #425157;border-radius:4px;
 .scene-tools #photoToggle{background:#142327;height:42px}
 .scene-tools button:disabled,dialog button:disabled{opacity:.55;cursor:default}
 #layerSlot{padding-left:12px;color:#92b5c2}
+#mapKey{position:absolute;top:calc(100% + 9px);left:0;width:262px;max-height:min(55vh,520px);overflow:auto;padding:13px 15px;color:#e4f0f1;background:#112027f5;border-radius:6px;box-shadow:0 3px 12px #0002;font-size:12px;font-variant-numeric:tabular-nums}
+#mapKey [hidden],#mapKey[hidden]{display:none}
+#mapKey .analysis-legend-heading{margin-bottom:6px}
+#mapKey .analysis-legend-unit,#mapKey .analysis-legend-scale,#mapKey .analysis-legend-note{color:#afc4cd}
+#mapKey .analysis-legend-classes{max-height:222px}
+#mapKey .analysis-legend-ramp{height:9px;border:none}
+#mapKey .analysis-legend-ticks{font-size:11px}
+.layer-histogram{display:flex;align-items:flex-end;gap:1px;height:30px;margin:2px 0}
+.layer-histogram i{flex:1;background:#8ab7c7}
+.layer-masks{display:flex;gap:12px;flex-wrap:wrap;margin-top:6px}
+#mapStats{margin:10px 0 0;border:0;border-top:1px solid #385058;padding:8px 0 0;background:none}
+#mapStats summary{font-size:12px;color:#8be4cf;cursor:pointer;padding:0}
+#layerSummary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px 4px;margin:10px 0;color:#adc2c9;font-size:11px}
+#layerSummary strong{display:block;color:#ecf3f5;font-size:12px;overflow-wrap:anywhere}
+#mapStats :is(select,input,button){padding:4px 8px;min-width:0;height:31px;min-height:0;color:#eef5f5;font-size:13px;background:#22353c;border:1px solid #405962;border-radius:4px}
+#mapStats select{width:100%}
+.threshold-line{display:grid;grid-template-columns:auto 1fr 34px;align-items:center;gap:8px;margin:8px 0}
+#mapStats button{justify-content:center;cursor:pointer}
+#mapStats button:hover{color:#8be4cf}
+#thresholdResult{display:block;font-size:12px;color:#9fe5d5}
+.layer-files{display:flex;gap:6px;margin-top:8px}
+.layer-files button{flex:1;justify-content:center}
 #layerSlot select{padding:0 6px;font-size:13px;background:#152227;border:none;width:214px;height:34px;text-overflow:ellipsis}
 .field-grid label:has(#seed){position:relative}
 #seed{padding-right:39px}
@@ -69,6 +91,31 @@ kbd{margin-left:auto;padding:2px 5px;border:1px solid #425157;border-radius:4px;
 .jump-links button{min-height:26px;padding:2px 7px;font-size:12px;border:none;color:#91e2cb}
 dialog{padding:0;border-radius:8px;background:#152127;border:1px solid #405058;color:var(--text);box-shadow:0 24px 88px #0006}
 dialog::backdrop{background:#05101899}
+#openDaily{width:100%;margin-bottom:12px;color:#9cebd5;background:#193e39}
+#dailyLab{padding:21px 24px;width:min(940px,95%);max-height:92vh;overflow:auto;font-size:13px;font-variant-numeric:tabular-nums}
+#dailyLab header,#dailyLab footer,#dailyChart>div{display:flex;align-items:center;gap:14px}
+#dailyLab header{justify-content:space-between;margin:0 0 15px}
+#dailyLab h2{font-size:19px;margin:0}
+.daily-fields{display:grid;grid-template-columns:2fr 1.4fr 1fr;gap:14px}
+.daily-fields label{display:grid;gap:5px;min-width:0;color:#abc2c8}
+.daily-fields :is(select,input){width:100%;height:36px;min-width:0;color-scheme:dark}
+.daily-fields input[type=date]{border:1px solid #35494c;background:#20312d;border-radius:5px;padding:0 9px}
+#dailyAbout,#dailyState{margin:12px 0;color:#b6ccd4}
+#dailyState{color:#ffc58a}
+#dailyChart:not(:empty){background:#0e191e;padding:12px 14px 3px;border-radius:4px}
+#dailyChart b{font-size:12px;font-weight:550}
+#dailyChart b:last-of-type{padding:3px 7px;color:#b3ecdf;background:#193b3d}
+#dailyChart span{margin-left:auto;white-space:pre}
+#dailyChart canvas{display:block;width:100%;height:auto;cursor:crosshair}
+#dailyScores{overflow:auto;margin:12px 0}
+#dailyLab table{width:100%;border-collapse:collapse;font-size:13px;white-space:nowrap}
+#dailyLab :is(th,td){text-align:right;padding:9px 5px;border-bottom:1px solid #31464f}
+#dailyLab th{font-size:12px;font-weight:500;color:#a4bac4}
+#dailyLab :is(th,td):first-child{text-align:left}
+#dailyLab tbody tr:last-child{color:#91e6cc;font-weight:600}
+#dailyLab footer{flex-wrap:wrap;gap:8px}
+#dailyAudit{margin-right:auto;font-size:12px;line-height:1.8;color:#b1c4cd}
+#dailyAudit strong{color:#e3eff2}
 #commandPalette{width:min(540px,94vw);margin:12vh auto 0}
 .query-row{border:1px solid var(--line);border-radius:5px;padding:0 6px;background:#0e181d}
 .query-row input{flex:1;min-height:38px;border:none;background:none;color:inherit;outline:none}

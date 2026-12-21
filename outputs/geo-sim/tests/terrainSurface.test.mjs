@@ -50,7 +50,7 @@ registerHooks({
 });
 const THREE = await import("three");
 const { TerrainRenderer } = await import("../src/terrainRenderer.js");
-const { colorForValue } = await import("../src/geoEngine.js");
+const { createLayerDisplay } = await import("../src/geoEngine.js");
 const renderer = Object.create(TerrainRenderer.prototype);
 const n = 257;
 renderer.model = {
@@ -202,9 +202,11 @@ const scientificBefore = structuredClone(renderer.model);
 renderer.viewMode = "slope";
 renderer.buildTerrainMesh();
 assert.equal(left.mesh.material.userData.terrainSurface.uniforms.geoSurfaceEnabled.value, 0);
-const expectedColor = colorForValue(renderer.model, renderer.params, "slope", 0);
+const expectedColor = createLayerDisplay(renderer.model, renderer.params, "slope").color(0);
 const actualColor = left.mesh.geometry.getAttribute("color");
-expectedColor.forEach((value, channel) => assert.ok(Math.abs(actualColor.array[channel] - value / 255) < 1e-7));
+const screenColor = new THREE.Color().fromBufferAttribute(actualColor,0).convertLinearToSRGB();
+assert.deepEqual(screenColor.toArray().map(v=>Math.round(v*255)),expectedColor);
+assert.match(shader.fragmentShader,/if \(geoSurfaceEnabled < 0\.5\)\s*\{\s*gl_FragColor = diffuseColor;\s*#include <colorspace_fragment>\s*return;/);
 assert.deepEqual(renderer.model, scientificBefore);
 for (const tile of renderer.terrainTiles) { tile.mesh.geometry.dispose(); tile.mesh.material.dispose(); }
 {

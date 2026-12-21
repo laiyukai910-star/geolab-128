@@ -1,4 +1,5 @@
-import { updateAnalysisLegend } from "./analysisLegend.js";
+import { updateAnalysisLegend, setupMapKey, updateMapKey } from "./analysisLegend.js";
+import { setupDailyLab } from "./dailyLab.js";
 import { bindTerrainCapture, capturePlan } from "./terrainCapture.js";
 import { updateBedPanel } from "./bedPanel.js";
 import { bindOverview, renderOverview } from "./overview.js";
@@ -772,6 +773,11 @@ async function boot() {
     renderer.resetCamera();
   }});
   const backendConnection = refreshRustBackendConnection();
+  setupDailyLab(() => params.externalLayers, download);
+  setupMapKey(renderer, download, () => {
+    renderer.updateView(viewMode.value);
+    drawAnalysis();
+  });
   await rebuildTerrain();
   await backendConnection;
   scheduleRustBackendAudit();
@@ -2992,7 +2998,10 @@ function updateReadout(event) {
   const ecology = landscapeCellContext(gx, gy);
   const channel=model.hydraulics?.channelMask?.[cell.index] && cell.channelDepthM>0;
   const zh=globalThis.__geoLabLocale?.locale==="zh-CN";
+  const layer=renderer.layerDisplay;
+  const value=layer?.value(cell.index);
   cellReadout.innerHTML = [
+    ...(layer ? [(zh?"当前图层格点 ":"Layer node ")+(Number.isFinite(value) ? Number(value.toPrecision(7))+" "+(layer.legend.unitZh==="—"?"":layer.legend.unitZh) : "—")] : []),
     `x ${format(sample.xKm, 3)} km · y ${format(sample.yKm, 3)} km · ${format(geo.lat, 5)}, ${format(geo.lon, 5)}`,
     ...(channel?[
       (zh?"最近河网格点 · 宽 × 深 ":"Channel node · W × D ")+format(cell.channelWidthM,2)+" × "+format(cell.channelDepthM,2)+" m · "+
@@ -3022,6 +3031,9 @@ function updateReadout(event) {
 
 function drawAnalysis(dirtyBounds = null) {
   if (!model) return;
+  const display = renderer.layerDisplay;
+  updateMapKey(model,viewMode.value,display);
+  if (display) dirtyBounds = null;
   if(analysisFrame){
     cancelAnimationFrame(analysisFrame);
     analysisFrame=0;
@@ -3054,7 +3066,7 @@ function drawAnalysis(dirtyBounds = null) {
   const image=ctx.createImageData(width,rows);
   let row=0;
   if(!bounds)ctx.clearRect(0,0,n,n);
-  updateAnalysisLegend(canvas,model,mode);
+  updateAnalysisLegend(canvas,model,mode,display);
   // Paint full-resolution strips, yielding between batches. A new edit or
   // layer change cancels stale strips and requests a complete replacement.
   function paint(){
@@ -3070,7 +3082,7 @@ function drawAnalysis(dirtyBounds = null) {
       for(let y=0;y<count;y++){
         const base=(top+row+y)*n+left;
         for(let x=0;x<width;x++){
-          const [r,g,b]=colorForValue(model,params,mode,base+x);
+          const [r,g,b]=display?.color(base+x) ?? colorForValue(model,params,mode,base+x);
           image.data[p++]=r;
           image.data[p++]=g;
           image.data[p++]=b;
@@ -3084,7 +3096,7 @@ function drawAnalysis(dirtyBounds = null) {
       analysisFrame=requestAnimationFrame(paint);
       return;
     }
-    drawRiverOverlay(bounds);
+    if (!display) drawRiverOverlay(bounds);
     if (mode === "landscapeConnectivity" || mode === "wildlife") drawLandscapeEcologyOverlay(mode, bounds);
     if (lastPointerGrid) drawMagnifier(lastPointerGrid.gx, lastPointerGrid.gy);
   }
@@ -3336,7 +3348,7 @@ function drawMagnifier(gx, gy) {
       const sy = clamp(gy + (yy - half) / pixelsPerCell, 0, model.n - 1);
       const ix = clamp(Math.round(sx), 0, model.n - 1);
       const iy = clamp(Math.round(sy), 0, model.n - 1);
-      const [r, g, b] = colorForValue(model, params, viewMode.value, iy * model.n + ix);
+      const [r, g, b] = renderer.layerDisplay?.color(iy * model.n + ix) ?? colorForValue(model, params, viewMode.value, iy * model.n + ix);
       const p = (yy * size + xx) * 4;
       data[p] = r;
       data[p + 1] = g;
@@ -3514,6 +3526,13 @@ function updateWaterLedger() {
     text("内流终点", "Inland sinks") + " " + f(sinks.inlandRunoffAnnualM3 / 1e6) + "   ·   " +
       text("设施截留", "Retained") + " " + f(model.stats.waterBudget.retainedFlowAnnualM3 / 1e6)
   ];
+  const ledger=model.physicalCoupling?.routingNetwork?.volume;
+  if (ledger && model.rustAuthoritative?.status==="applied") {
+    lines.push(text("地表产流","Surface generation")+" "+f(ledger.generatedM3/1e6)+"   ·   "+
+      text("地下基流","Baseflow")+" "+f(ledger.baseflowM3/1e6));
+  }
+  if (ledger) lines.push(text("汇流残差","Routing residual")+" "+(Number.isFinite(ledger.residualM3)
+    ? ledger.residualM3.toExponential(2) : "—")+" m³   ·   "+text("异常格点","Failed nodes")+" "+ledger.failedCellCount);
   root.replaceChildren(...lines.map(line => {
     const div = document.createElement("div");
     div.textContent = line;
@@ -4004,6 +4023,13 @@ function updateCalibrationAdvisorStatus() {
   if (!calibrationAdvisorStatus) return;
   const advisor = model?.stats?.calibration?.advisor;
   const comparison = model?.stats?.calibration?.comparison;
+  for (const id of ["applyCalibrationDischarge","applyCalibrationSplit"]) {
+    document.getElementById(id).disabled = !advisor?.parameterSuggestion;
+  }
+  if (comparison?.status==="missing-simulated-discharge") {
+    calibrationAdvisorStatus.textContent=uiIsChinese()?"匹配河段或外排出口缺少有效流量。":"No positive flow at a matching reach or external outlet.";
+    return;
+  }
   if (!advisor || advisor.status === "not-calibrated") {
     calibrationAdvisorStatus.textContent = "校准顾问等待观测流量、流域面积和站点经纬度。";
     return;
@@ -4013,7 +4039,7 @@ function updateCalibrationAdvisorStatus() {
     Number.isFinite(advisor.overallScore) ? `评分 ${format(advisor.overallScore, 2)}` : null,
     comparison?.comparisonSource ? `对比源 ${localizedComparisonSource(comparison.comparisonSource)}` : null,
     Number.isFinite(comparison?.biasPct) ? `偏差 ${format(comparison.biasPct, 1)}%` : null,
-    Number.isFinite(model?.stats?.calibration?.hydrograph?.metrics?.kge) ? `KGE ${format(model.stats.calibration.hydrograph.metrics.kge, 2)}` : null,
+    Number.isFinite(model?.stats?.calibration?.hydrograph?.metrics?.kge) ? (uiIsChinese()?"留出期 KGE ":"Holdout KGE ")+format(model.stats.calibration.hydrograph.metrics.kge, 2) : null,
     advisor.parameterSuggestion?.correctionFactor ? `修正因子 ${format(advisor.parameterSuggestion.correctionFactor, 3)}` : null,
     model?.stats?.calibration?.appliedCalibrationAdvisor?.mode ? `已应用 ${model.stats.calibration.appliedCalibrationAdvisor.mode}` : null
   ].filter(Boolean);

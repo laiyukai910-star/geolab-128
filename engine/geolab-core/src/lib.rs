@@ -518,6 +518,7 @@ pub struct SimulationLayers {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthoritativeSurfaceLayers {
+    pub duration_days: u32,
     pub filled_elevation_m: Vec<f64>,
     pub slope_degrees: Vec<f64>,
     pub dominant_flow_receiver: Vec<i64>,
@@ -526,6 +527,7 @@ pub struct AuthoritativeSurfaceLayers {
     pub flow_target_fractions: Vec<f64>,
     pub contributing_area_m2: Vec<f64>,
     pub annual_discharge_m3: Vec<f64>,
+    pub groundwater_baseflow_mm: Vec<f64>,
     pub reference_evapotranspiration_mm: Vec<f64>,
     pub actual_evapotranspiration_mm: Vec<f64>,
     pub runoff_depth_mm: Vec<f64>,
@@ -1055,6 +1057,7 @@ pub fn simulate(input: &ScenarioInput) -> Result<SimulationReport, ModelError> {
             .output
             .authoritative_surface_layers
             .then(|| AuthoritativeSurfaceLayers {
+                duration_days: input.control.duration_days,
                 filled_elevation_m: filled.clone(),
                 slope_degrees: slopes.clone(),
                 dominant_flow_receiver: dominant_flow_receiver.clone(),
@@ -1063,6 +1066,7 @@ pub fn simulate(input: &ScenarioInput) -> Result<SimulationReport, ModelError> {
                 flow_target_fractions: flow_target_fractions.clone(),
                 contributing_area_m2: contributing_area.clone(),
                 annual_discharge_m3: annual_discharge_m3.clone(),
+                groundwater_baseflow_mm: subsurface.baseflow_mm.clone(),
                 reference_evapotranspiration_mm: reference_et.clone(),
                 actual_evapotranspiration_mm: actual_et.clone(),
                 runoff_depth_mm: runoff.clone(),
@@ -1923,6 +1927,12 @@ mod tests {
         assert_eq!(layers.flow_target_offsets.len(), cell_count + 1);
         assert_eq!(layers.contributing_area_m2.len(), cell_count);
         assert_eq!(layers.annual_discharge_m3.len(), cell_count);
+        assert_eq!(layers.duration_days, input.control.duration_days);
+        assert_eq!(layers.groundwater_baseflow_mm.len(), cell_count);
+        let baseflow_m3 = layers.groundwater_baseflow_mm.iter().sum::<f64>()
+            * report.grid.cell_support_area_m2
+            / 1_000.0;
+        assert!((baseflow_m3 - report.subsurface_budget.baseflow_m3).abs() < 1e-6);
         assert_eq!(layers.actual_evapotranspiration_mm.len(), cell_count);
         assert_eq!(layers.retained_runoff_depth_mm.len(), cell_count);
         assert_eq!(layers.water_balance_residual_mm.len(), cell_count);

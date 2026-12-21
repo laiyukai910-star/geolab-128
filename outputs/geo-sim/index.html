@@ -38,6 +38,24 @@
           </div>
           <div id="layerSlot"><i data-symbol="Layers3"></i></div>
           <button id="photoToggle" hidden data-i18n-skip aria-pressed="false"><i data-symbol="Satellite"></i><span data-label="实景|Imagery"></span></button>
+          <section id="mapKey" hidden data-i18n-skip>
+            <div id="mapKeyScale"></div>
+            <details id="mapStats">
+              <summary><span data-label="分布与阈值|Distribution & threshold"></span></summary>
+              <div id="layerSummary"></div>
+              <select id="layerRange" aria-label="Scale"></select>
+              <div class="threshold-line">
+                <label for="layerThreshold">≥</label>
+                <input type="number" step="any" id="layerThreshold" />
+                <button id="saveLayerStats" data-hint="导出统计 JSON|Export statistics JSON"><i data-symbol="Download"></i></button>
+              </div>
+              <output id="thresholdResult" for="layerThreshold"></output>
+              <div class="layer-files">
+                <button id="saveLayerGrid" data-label="原值 ASC|Values ASC"></button>
+                <button id="saveLayerMask" data-label="阈值 ASC|Mask ASC"></button>
+              </div>
+            </details>
+          </section>
         </div>
         <div class="camera-tools" data-i18n-skip>
           <button id="zoomIn" data-hint="放大|Zoom in"><i data-symbol="Plus"></i></button>
@@ -738,6 +756,7 @@
             <h2>水文</h2>
             <span id="riverLabel">成河阈值 72 km²</span>
           </div>
+          <button id="openDaily" data-i18n-skip data-label="日流量检验|Daily flow evaluation">日流量检验</button>
           <div class="field-grid">
             <label>
               渗透率
@@ -1450,6 +1469,31 @@
           <button id="useRegion" class="primary" data-label="导入沙盘|Import region"></button>
         </div>
       </div>
+    </dialog>
+    <dialog id="dailyLab" data-i18n-skip aria-labelledby="dailyTitle">
+      <header>
+        <h2 id="dailyTitle" data-label="日流量检验|Daily flow evaluation"></h2>
+        <button data-dismiss data-hint="关闭|Close"><i data-symbol="X"></i></button>
+      </header>
+      <div class="daily-fields">
+        <label><span data-label="数据来源|Source"></span>
+          <select id="dailySource">
+            <option value="current" data-label="当前导入的测站|Imported gauge"></option>
+            <option value="example">Difficult Run · 2017–2019</option>
+          </select>
+        </label>
+        <label><span data-label="留出期起点|Holdout start"></span><input type="date" id="dailyStart"></label>
+        <label><span data-label="预热天数|Warm-up days"></span><input type="number" min="0" max="3650" step="1" id="dailyWarmup" value="30"></label>
+      </div>
+      <div id="dailyAbout"></div>
+      <div id="dailyState" role="status"></div>
+      <div id="dailyChart"></div>
+      <div id="dailyScores"></div>
+      <footer>
+        <div id="dailyAudit"></div>
+        <button id="dailyCsv" data-label="逐日 CSV|Daily CSV"></button>
+        <button id="dailyJson" data-label="报告 JSON|Report JSON"></button>
+      </footer>
     </dialog>
     <script type="module" src="./src/main.js"></script>
   </body>

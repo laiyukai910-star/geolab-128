@@ -5,6 +5,7 @@ const REQUIRED_CONTINUOUS_CELL_LAYERS = [
   "slopeDegrees",
   "contributingAreaM2",
   "annualDischargeM3",
+  "groundwaterBaseflowMm",
   "referenceEvapotranspirationMm",
   "actualEvapotranspirationMm",
   "runoffDepthMm",
@@ -20,6 +21,7 @@ const APPLIED_LAYERS = [
   "fractional-flow-targets",
   "contributing-area",
   "annual-discharge",
+  "groundwater-baseflow",
   "reference-et",
   "actual-et",
   "runoff",
@@ -78,8 +80,8 @@ function applyRustAuthoritativeSurfaceLayers(model, verification, options = {}) 
     rechargeDepth
   });
   const cellAreaM2 = finite(grid.cellSupportAreaM2, Number(model.areaKm2) * 1e6 / cellCount);
-  const localRunoffAnnualM3 = Float64Array.from(runoffDepth, (value) => value / 1e3 * cellAreaM2);
-  const retainedFlowAnnualM3 = Float64Array.from(retainedRunoffDepth, (value) => value / 1e3 * cellAreaM2);
+  const localRunoffAnnualM3 = Float64Array.from(layers.runoffDepthMm, (value) => value / 1e3 * cellAreaM2);
+  const retainedFlowAnnualM3 = Float64Array.from(layers.retainedRunoffDepthMm, (value) => value / 1e3 * cellAreaM2);
   const runoffCoefficient = new Float32Array(cellCount);
   const allocatedDemandMm = new Float32Array(cellCount);
   const unmetDemandMm = new Float32Array(cellCount);
@@ -131,9 +133,9 @@ function applyRustAuthoritativeSurfaceLayers(model, verification, options = {}) 
   model.hydroBudget = {
     ...model.hydroBudget || {},
     method: "rust-authoritative-annual-water-partition-with-managed-retention",
-    dischargeScale: 1,
     localRunoffDepthMm: runoffDepth,
     retainedRunoffDepthMm: retainedRunoffDepth,
+    groundwaterBaseflowMm: Float64Array.from(layers.groundwaterBaseflowMm),
     groundwaterRechargeMm: rechargeDepth,
     soilStorageChangeMm: storageChange,
     waterBudgetResidualMm: residual,
@@ -196,10 +198,18 @@ function assertCommitGates(model, report, grid, terrain, summary, waterBudget, s
     }
   }
   validatePhysicalRanges(layers, grid, model.n);
+  const baseflow = layers.groundwaterBaseflowMm.reduce((sum, depth) => sum + depth, 0) * finite(grid.cellSupportAreaM2, Number.NaN) / 1e3;
+  const reported = finite(subsurfaceBudget.baseflowM3, Number.NaN);
+  if (!Number.isFinite(baseflow) || !Number.isFinite(reported) || Math.abs(baseflow - reported) > 1e-3 + 1e-8 * reported) {
+    throw new Error("Rust authoritative groundwater baseflow does not match the reported water budget");
+  }
   return validateFlowGraph(layers, model.n);
 }
 function parseLayers(value, cellCountSide) {
   const source = record(value, "report.authoritativeSurfaceLayers");
+  if (source.durationDays !== 365) {
+    throw new Error("Rust authoritative surface layers require a 365-day water budget");
+  }
   const cellCount = cellCountSide * cellCountSide;
   const output = {};
   for (const key of REQUIRED_CONTINUOUS_CELL_LAYERS) {
@@ -234,7 +244,7 @@ function validatePhysicalRanges(layers, grid, side) {
     if (area < cellAreaM2 * (1 - 1e-7) || area > domainAreaM2 * (1 + 1e-7)) {
       throw new Error(`Rust authoritative contributing area is outside domain bounds at cell ${index}`);
     }
-    if (cell(layers.annualDischargeM3, index) < 0 || cell(layers.referenceEvapotranspirationMm, index) < 0 || cell(layers.actualEvapotranspirationMm, index) < 0 || runoff < 0 || retained < 0 || retained > runoff + 1e-7 || cell(layers.groundwaterRechargeMm, index) < 0 || cell(layers.soilStorageChangeMm, index) < 0 || Math.abs(cell(layers.waterBalanceResidualMm, index)) > 1e-6) {
+    if (cell(layers.annualDischargeM3, index) < 0 || cell(layers.groundwaterBaseflowMm, index) < 0 || cell(layers.referenceEvapotranspirationMm, index) < 0 || cell(layers.actualEvapotranspirationMm, index) < 0 || runoff < 0 || retained < 0 || retained > runoff + 1e-7 || cell(layers.groundwaterRechargeMm, index) < 0 || cell(layers.soilStorageChangeMm, index) < 0 || Math.abs(cell(layers.waterBalanceResidualMm, index)) > 1e-6) {
       throw new Error(`Rust authoritative water layers are outside physical bounds at cell ${index}`);
     }
   }

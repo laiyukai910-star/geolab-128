@@ -874,7 +874,7 @@ function normalizeDaymetGridSamples(samples, options) {
       meanShortwaveRadiationWm2: finiteRound(sample.meanShortwaveRadiationWm2, 3)
     });
   }
-  const dailySeries = compactDaymetDailySeries(spatialMeanDaymetRecords(samples), 5000);
+  const dailySeries = spatialMeanDaymetRecords(samples);
   return {
     type: "geolab-grid",
     width: options.grid,
@@ -944,14 +944,6 @@ function spatialMeanDaymetRecords(samples) {
       vaporPressurePa: finiteRound(meanOrNaN(bucket.vp), 3),
       shortwaveRadiationWm2: finiteRound(meanOrNaN(bucket.srad), 3)
     }));
-}
-
-function compactDaymetDailySeries(series, limit) {
-  if (series.length <= limit) return series;
-  const step = (series.length - 1) / Math.max(1, limit - 1);
-  const sampled = [];
-  for (let i = 0; i < limit; i += 1) sampled.push(series[Math.round(i * step)]);
-  return sampled;
 }
 
 function daymetSampleStatus(sample) {
@@ -1236,11 +1228,11 @@ function summarizeObservedDischarge(values, dated, sourceName) {
     p10DischargeM3s: quantile(sorted, 0.1),
     p90DischargeM3s: quantile(sorted, 0.9),
     annualMeans: Array.from(annual.entries()).map(([year, vals]) => ({ year, meanDischargeM3s: mean(vals) })),
-    samples: compactObservedSamples(dated, 5000)
+    samples: compactObservedSamples(dated)
   };
 }
 
-function compactObservedSamples(dated, limit) {
+function compactObservedSamples(dated) {
   const clean = dated
     .filter((item) => Number.isFinite(item.value))
     .map((item) => ({
@@ -1248,11 +1240,7 @@ function compactObservedSamples(dated, limit) {
       year: Number.isFinite(item.year) ? item.year : yearFromDate(item.date),
       dischargeM3s: Number(item.value)
     }));
-  if (clean.length <= limit) return clean;
-  const sampled = [];
-  const step = (clean.length - 1) / Math.max(1, limit - 1);
-  for (let i = 0; i < limit; i += 1) sampled.push(clean[Math.round(i * step)]);
-  return sampled;
+  return clean;
 }
 
 function siteMetadataFromSourceInfo(sourceInfo = {}, fallbackSiteCode = "") {
@@ -1292,7 +1280,7 @@ function firstSiteCode(siteCode) {
 
 function dischargeToM3s(value, unitCode, parameterCode) {
   const n = Number(value);
-  if (!Number.isFinite(n) || n <= -99990) return Number.NaN;
+  if (value==null || String(value).trim()==="" || !Number.isFinite(n) || n<0) return Number.NaN;
   return usesCfs(unitCode, parameterCode) ? n * CFS_TO_M3S : n;
 }
 

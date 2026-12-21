@@ -77,6 +77,7 @@ export function setupWorkspace({renderer,apply,canApply}) {
   const aliases={
     infraType:"建设 建筑 城市 设施 房屋 infrastructure city buildings",
     viewMode:"高程 海拔 气候 河流 地图 图层 layers maps elevation",
+    openDaily:"日流量 测站 留出 检验 对照 discharge hydrograph gauge validation KGE NSE",
     openImagery:"卫星地图 谷歌 实景 地图取图 google satellite imagery",
     probeDepth:"地下 探针 岩层 地下水 subsurface probe",
     wildlifeEnabled:"动物 生物 生态 animals wildlife",

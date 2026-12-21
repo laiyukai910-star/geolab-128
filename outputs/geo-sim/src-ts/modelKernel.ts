@@ -52,6 +52,7 @@ interface AuthoritativeWireLayers {
   flowTargetFractions: number[];
   contributingAreaM2: number[];
   annualDischargeM3: number[];
+  groundwaterBaseflowMm: number[];
   referenceEvapotranspirationMm: number[];
   actualEvapotranspirationMm: number[];
   runoffDepthMm: number[];
@@ -81,6 +82,7 @@ const REQUIRED_CONTINUOUS_CELL_LAYERS: Array<keyof AuthoritativeWireLayers> = [
   "slopeDegrees",
   "contributingAreaM2",
   "annualDischargeM3",
+  "groundwaterBaseflowMm",
   "referenceEvapotranspirationMm",
   "actualEvapotranspirationMm",
   "runoffDepthMm",
@@ -97,6 +99,7 @@ const APPLIED_LAYERS = [
   "fractional-flow-targets",
   "contributing-area",
   "annual-discharge",
+  "groundwater-baseflow",
   "reference-et",
   "actual-et",
   "runoff",
@@ -168,8 +171,8 @@ export function applyRustAuthoritativeSurfaceLayers(
     rechargeDepth
   });
   const cellAreaM2 = finite(grid.cellSupportAreaM2, (Number(model.areaKm2) * 1_000_000) / cellCount);
-  const localRunoffAnnualM3 = Float64Array.from(runoffDepth, (value) => value / 1_000 * cellAreaM2);
-  const retainedFlowAnnualM3 = Float64Array.from(retainedRunoffDepth, (value) => value / 1_000 * cellAreaM2);
+  const localRunoffAnnualM3 = Float64Array.from(layers.runoffDepthMm, (value) => value / 1_000 * cellAreaM2);
+  const retainedFlowAnnualM3 = Float64Array.from(layers.retainedRunoffDepthMm, (value) => value / 1_000 * cellAreaM2);
   const runoffCoefficient = new Float32Array(cellCount);
   const allocatedDemandMm = new Float32Array(cellCount);
   const unmetDemandMm = new Float32Array(cellCount);
@@ -235,6 +238,7 @@ export function applyRustAuthoritativeSurfaceLayers(
     method: "rust-authoritative-annual-water-partition-with-managed-retention",
     localRunoffDepthMm: runoffDepth,
     retainedRunoffDepthMm: retainedRunoffDepth,
+    groundwaterBaseflowMm: Float64Array.from(layers.groundwaterBaseflowMm),
     groundwaterRechargeMm: rechargeDepth,
     soilStorageChangeMm: storageChange,
     waterBudgetResidualMm: residual,
@@ -318,11 +322,21 @@ function assertCommitGates(
     }
   }
   validatePhysicalRanges(layers, grid, model.n);
+  const baseflow = layers.groundwaterBaseflowMm.reduce((sum, depth) => sum + depth, 0)
+    * finite(grid.cellSupportAreaM2, Number.NaN) / 1_000;
+  const reported = finite(subsurfaceBudget.baseflowM3, Number.NaN);
+  if (!Number.isFinite(baseflow) || !Number.isFinite(reported) || Math.abs(baseflow-reported)>0.001+1e-8*reported) {
+    throw new Error("Rust authoritative groundwater baseflow does not match the reported water budget");
+  }
   return validateFlowGraph(layers, model.n);
 }
 
 function parseLayers(value: unknown, cellCountSide: number): AuthoritativeWireLayers {
+  // Discharge is annualized, but the depths in this profile are period totals.
   const source = record(value, "report.authoritativeSurfaceLayers");
+  if (source.durationDays !== 365) {
+    throw new Error("Rust authoritative surface layers require a 365-day water budget");
+  }
   const cellCount = cellCountSide * cellCountSide;
   const output = {} as AuthoritativeWireLayers;
   for (const key of REQUIRED_CONTINUOUS_CELL_LAYERS) {
@@ -364,6 +378,7 @@ function validatePhysicalRanges(
     }
     if (
       cell(layers.annualDischargeM3, index) < 0 ||
+      cell(layers.groundwaterBaseflowMm, index) < 0 ||
       cell(layers.referenceEvapotranspirationMm, index) < 0 ||
       cell(layers.actualEvapotranspirationMm, index) < 0 ||
       runoff < 0 ||

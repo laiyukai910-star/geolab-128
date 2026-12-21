@@ -453,7 +453,14 @@ export function createTerrainSurfaceMaterial() {
         vGeoStructure = terrainStructure;`);
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${VARYINGS}\n${SLOPE_FUNCTIONS}\n${SURFACE_FUNCTIONS}\n${MATERIAL_FILTERING_GLSL}`)
-      .replace("#include <color_fragment>", `#include <color_fragment>\n${SURFACE_COLOR}`)
+      // Analytical swatches are calibrated sRGB, independent of sun, fog and filmic exposure.
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        if (geoSurfaceEnabled < 0.5) {
+          gl_FragColor = diffuseColor;
+          #include <colorspace_fragment>
+          return;
+        }
+        ${SURFACE_COLOR}`)
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>\nif (geoSurfaceEnabled > 0.5) roughnessFactor = geoRoughness;`)
       .replace("#include <metalnessmap_fragment>", `#include <metalnessmap_fragment>\nif (geoSurfaceEnabled > 0.5) metalnessFactor = 0.0;`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>

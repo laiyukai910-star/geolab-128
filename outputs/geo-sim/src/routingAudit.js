@@ -48,6 +48,7 @@ export function auditRoutingNetwork(model, seaLevel=0) {
   const incoming=new Float64Array(count), queue=new Uint32Array(count);
   // Replay volume independently of contributing area: a correct graph can carry incorrect fluxes.
   const scale=authoritative ? 1 : (model.hydroBudget?.dischargeScale ?? 1);
+  const baseflowDepth=authoritative ? model.hydroBudget?.groundwaterBaseflowMm : null;
   const checkWater=model.discharge?.length===count && model.localRunoffAnnualM3?.length===count &&
     model.retainedFlowAnnualM3?.length===count && Number.isFinite(scale) && scale>=0;
   const incomingWater=checkWater ? new Float64Array(count) : null;
@@ -84,24 +85,27 @@ export function auditRoutingNetwork(model, seaLevel=0) {
   const result={...base,topologyStatus:'pass',edgeCount:edges,visitedCellCount:tail,unresolvedNodeCount:0,
     areaConvention:authoritative?'all-grid-cell-support':'land-cell-support'};
   if(checkWater){
-    let generated=0, retained=0, delivered=0, maxError=0, failed=0;
+    let generated=0, retained=0, baseflow=0, delivered=0, maxError=0, failed=0;
     const examples=[];
     for(let i=0;i<count;i++){
       const local=model.localRunoffAnnualM3[i], held=model.retainedFlowAnnualM3[i], actual=model.discharge[i];
-      const expected=incomingWater[i]+(local-held)*scale;
+      // Rust routes delayed groundwater release separately. Recharge is a transfer into
+      // storage, not this year's release; never infer release from the discharge under test.
+      const release=authoritative ? baseflowDepth?.[i]*model.cellSupportAreaKm2*1000 : 0;
+      const expected=incomingWater[i]+(local-held)*scale+release;
       const error=Math.abs(actual-expected);
-      if(!Number.isFinite(error)||actual<0||local<0||held<0||held>local||
+      if(!Number.isFinite(error)||actual<0||local<0||held<0||held>local||release<0||
           error>0.001+2e-6*Math.max(actual,expected)){
         failed++;
         if(examples.length<8)examples.push({index:i,expectedM3:expected,actualM3:actual});
       }
       if(Number.isFinite(error))maxError=Math.max(maxError,error);
-      generated+=local;retained+=held;
+      generated+=local;retained+=held;baseflow+=release;
       if(!degree[i])delivered+=actual;
     }
-    const source=(generated-retained)*scale, residual=delivered-source;
+    const source=(generated-retained)*scale+baseflow, residual=delivered-source;
     result.volumeStatus=!failed&&Number.isFinite(residual)&&Math.abs(residual)<=0.001+1e-5*source?'pass':'fail';
-    result.volume={generatedM3:generated,retainedM3:retained,dischargeScale:scale,
+    result.volume={generatedM3:generated,retainedM3:retained,baseflowM3:baseflow,dischargeScale:scale,
       calibrationAdjustmentM3:(generated-retained)*(scale-1),sourceM3:source,
       terminalDeliveryM3:delivered,residualM3:residual,maximumAbsoluteResidualM3:maxError,
       failedCellCount:failed,examples,absoluteToleranceM3:0.001,relativeTolerance:2e-6,outletRelativeTolerance:1e-5};
