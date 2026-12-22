@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { buildBackendScenario } from "../src/backendClient.js";
 import { createRustWasmKernel } from "../src/wasmAbi.js";
+import { terrainGradients, setTerrainGradientKernel } from "../src/geoEngine.js";
 
 const n = 4;
 const length = n * n;
@@ -32,6 +33,19 @@ const wasmBytes = await readFile(wasmPath);
 const wasmModule = await WebAssembly.compile(wasmBytes);
 assert.deepEqual(WebAssembly.Module.imports(wasmModule), []);
 const kernel = await createRustWasmKernel(wasmBytes);
+const dem = Float32Array.from({length: 65*65}, (_,i)=>Math.sin(i*.125)*120 - i%13);
+const reference = terrainGradients(dem,65,.025);
+setTerrainGradientKernel(kernel.gradients);
+const result = terrainGradients(dem,65,.025);
+setTerrainGradientKernel(null);
+assert.equal(result.gradientEngine,"rust-wasm");
+assert.equal(kernel.gradients(dem,64,25),null);
+assert.equal(kernel.gradients(dem,65,0),null);
+// Reusing the WASM allocation must not overwrite the previous output bands.
+kernel.gradients(new Float32Array(dem.length),65,25);
+for(const band of ["slope","aspect"]) {
+  assert.ok(result[band].every((v,i)=>Math.abs(v-reference[band][i])<0.00004),band);
+}
 const capabilities = kernel.capabilities();
 
 assert.equal(capabilities.apiVersion, "1.0");

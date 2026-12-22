@@ -9,6 +9,7 @@ mod ecology;
 mod routing;
 mod sediment;
 mod subsurface;
+pub mod terrain_gradient;
 pub mod water_connectivity;
 
 use ecology::simulate_ecology;

@@ -2175,8 +2175,7 @@ export function runModel(model, params, hydraulicPass = false) {
   model.spatialContext = params.spatialContext;
   model.externalLayers = params.externalLayers || model.externalLayers || null;
   prepareExternalLayers(model, params);
-  model.slope = computeSlope(model.height, model.n, model.cellSizeKm);
-  model.aspect = computeAspect(model.height, model.n, model.cellSizeKm);
+  Object.assign(model, terrainGradients(model.height, model.n, model.cellSizeKm));
   model.terrainDiagnostics = computeTerrainDiagnostics(model.height, model.n, model.cellSizeKm);
   model.surface = computeSurfaceLayers(model, params, null);
   model.wind = computeWindField(model, params);
@@ -8709,24 +8708,13 @@ function preconditionTerrain(height, n, params) {
   }
 }
 
-function computeSlope(height, n, cellSizeKm) {
-  const slope = new Float32Array(height.length);
-  const cellM = cellSizeKm * 1000;
-  for (let y = 0; y < n; y += 1) {
-    for (let x = 0; x < n; x += 1) {
-      const xm = Math.max(0, x - 1);
-      const xp = Math.min(n - 1, x + 1);
-      const ym = Math.max(0, y - 1);
-      const yp = Math.min(n - 1, y + 1);
-      const dzdx = (height[y * n + xp] - height[y * n + xm]) / Math.max(cellM, (xp - xm) * cellM);
-      const dzdy = (height[yp * n + x] - height[ym * n + x]) / Math.max(cellM, (yp - ym) * cellM);
-      slope[y * n + x] = (Math.atan(Math.hypot(dzdx, dzdy)) * 180) / Math.PI;
-    }
-  }
-  return slope;
-}
+let terrainGradientKernel = null;
+export function setTerrainGradientKernel(kernel) { terrainGradientKernel = kernel; }
 
-function computeAspect(height, n, cellSizeKm) {
+export function terrainGradients(height, n, cellSizeKm) {
+  const native = terrainGradientKernel?.(height,n,cellSizeKm*1000);
+  if (native) return {...native,gradientEngine:"rust-wasm"};
+  const slope = new Float32Array(height.length);
   const aspect = new Float32Array(height.length);
   const cellM = cellSizeKm * 1000;
   for (let y = 0; y < n; y += 1) {
@@ -8737,11 +8725,12 @@ function computeAspect(height, n, cellSizeKm) {
       const yp = Math.min(n - 1, y + 1);
       const dzdx = (height[y * n + xp] - height[y * n + xm]) / Math.max(cellM, (xp - xm) * cellM);
       const dzdy = (height[yp * n + x] - height[ym * n + x]) / Math.max(cellM, (yp - ym) * cellM);
+      slope[y * n + x] = (Math.atan(Math.hypot(dzdx, dzdy)) * 180) / Math.PI;
       const degrees = ((Math.atan2(dzdx, dzdy) * 180) / Math.PI + 360) % 360;
       aspect[y * n + x] = degrees;
     }
   }
-  return aspect;
+  return {slope,aspect,gradientEngine:"js"};
 }
 
 function computeTerrainDiagnostics(height, n, cellSizeKm) {
@@ -23971,8 +23960,7 @@ export function measureCouplingPropagation(model, params = {}) {
     const meanHeight = model.height.reduce((sum, value) => sum + value, 0) / len;
     const relief = Float32Array.from(model.height, (value) => meanHeight + (value - meanHeight) * 1.15);
     const probe = { ...model, height: relief };
-    probe.slope = computeSlope(relief, model.n, model.cellSizeKm);
-    probe.aspect = computeAspect(relief, model.n, model.cellSizeKm);
+    Object.assign(probe,terrainGradients(relief, model.n, model.cellSizeKm));
     probe.wind = computeWindField(probe, params);
     const climate = computeClimate(probe, params);
     record("terrain-atmosphere", "Terrain to wind and precipitation", "relief", "+15%", ["wind field", "orographic climate"], [

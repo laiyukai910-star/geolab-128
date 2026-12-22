@@ -4,6 +4,13 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+## [0.7.1]
+
+- **Windows x64:** Ship a portable executable with the native Rust service and offline models.
+  The package excludes developer artifacts, test data and preview media.
+- **Terrain:** Calculate slope and aspect in a single Rust/WASM pass over the elevation grid.
+  The worker retains a single-pass JavaScript implementation for older kernels.
+
 - **Terrain navigation:** Preserve orbit radius and viewing direction on contact with the ground.
   Section now faces the cut, with a movable depth plot, water-table trace and section CSV.
 - **Ecology:** Add a searchable library of 559 CC0 models in 18 packs, with automatic mesh selection

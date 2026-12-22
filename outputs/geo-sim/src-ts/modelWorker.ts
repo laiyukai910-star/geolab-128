@@ -1,5 +1,6 @@
 import {
   buildModel,
+  setTerrainGradientKernel,
   erodeModel,
   refreshModelAfterKernelIntegration,
   runModel,
@@ -61,8 +62,11 @@ async function handleRequest(request: ModelRequest) {
   try {
     const params = request.params || {};
     try {
-      setAquaticConnectivityKernel((await getWasmKernel()).waterContext);
+      const wasm=await getWasmKernel();
+      setAquaticConnectivityKernel(wasm.waterContext);
+      setTerrainGradientKernel(wasm.gradients);
     } catch (error) {
+      setTerrainGradientKernel(null);
       setAquaticConnectivityKernel(null, error instanceof Error ? error.message : String(error));
     }
     let result: KernelMutableModel;

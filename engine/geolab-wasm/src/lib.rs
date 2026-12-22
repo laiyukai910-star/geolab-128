@@ -178,6 +178,27 @@ pub unsafe extern "C" fn geolab_water_context_f32(
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+/// # Safety
+/// The caller owns a live allocation of exactly three consecutive n*n word bands.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn geolab_gradients_f32(
+    pointer: u32,
+    words: u32,
+    n: u32,
+    step_m: f64,
+) -> u32 {
+    if pointer == 0 || !(2..=4096).contains(&n) || words != 3 * n * n {
+        return 0;
+    }
+    // SAFETY: geolab_alloc_words guarantees f32 alignment and exclusive ownership.
+    let grid = unsafe { std::slice::from_raw_parts_mut(pointer as *mut f32, words as usize) };
+    let count = (n * n) as usize;
+    let (height, out) = grid.split_at_mut(count);
+    let (slope, aspect) = out.split_at_mut(count);
+    geolab_core::terrain_gradient::gradients(height, n as usize, step_m, slope, aspect) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -4,6 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f855a.svg)](LICENSE)
 [![Version](https://img.shields.io/github/v/tag/laiyukai910-star/geolab-128?label=release)](https://github.com/laiyukai910-star/geolab-128/releases)
 
+[Download GeoLab 128 for Windows x64](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.7.1/GeoLab-128-Local-0.7.1.exe) · [Release notes](https://github.com/laiyukai910-star/geolab-128/releases/tag/v0.7.1)
+
+Run the portable EXE directly. It includes the desktop runtime, the native Rust service,
+the WebAssembly kernel and local models. No separate Node.js or Rust installation is needed.
+Online imagery and external data services still require a connection.
+
 ![Generated 32 km canyon reference terrain in GeoLab 128](media/workspace-terrain.jpg)
 
 GeoLab 128 builds a 3D map of a square region. Set the map size and grid, generate terrain or
