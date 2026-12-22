@@ -85,10 +85,13 @@ results are not site-specific forecasts.
 - **Files:** Import GeoTIFF, CSV, JSON and GeoJSON where supported by each data layer. Export
   scenario settings, grid and vector data, quality reports, and terrain packages for Unity and
   Unreal. Those packages are not complete engine scenes.
-- **Models:** Browse the model library from the Layers drawer. Every procedural component, organism
-  morphotype, bundled CC0 model and the scanned rock reference can be opened in a studio viewer with
-  its geometry count, material class, licence and source, at any detail tier. The preview is drawn
-  with the material the sandbox uses, so what you inspect is what the map draws.
+- **Geological section:** Select Section and slide the cut east or west. The plot below the
+  cut tracks depth below local ground, with the water table in cyan. Hover for layer boundaries
+  or download the sampled columns, saturation and pore pressure as CSV.
+- **Models:** Search the model catalogue in Layers by name, habitat or source. The
+  [ecology collection](outputs/geo-sim/assets/life/README.md) includes 559 local GLBs from
+  18 packs. The terrain renderer uses a subset for matching wildlife and close vegetation.
+  The catalogue also includes procedural models and three rock scans.
 
 ## Feature Gallery
 
@@ -220,7 +223,9 @@ python -m http.server 4174 --bind 127.0.0.1
 ```
 
 Open <http://127.0.0.1:4174/>. Static mode uses the bundled WebAssembly worker. The interface
-defaults to English and includes Simplified Chinese. A complete Chinese feature guide, with a
+defaults to English and includes Simplified Chinese. Russian and Japanese cover the main controls,
+layer names, legend controls and overview. Some reports and model names fall back to English.
+A Chinese feature guide, with a
 reference for all 90 layers, is at [docs/USER_GUIDE.zh-CN.md](docs/USER_GUIDE.zh-CN.md).
 
 ### Verification

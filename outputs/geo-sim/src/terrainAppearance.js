@@ -65,7 +65,7 @@ export function surfaceGeomorphology(model, params, index, options = {}) {  cons
   // otherwise silently receive the no-lithology fallback and pack it as a meaningless spacing. An
   // explicitly empty or missing table means no lithology information at all, so fall back too.
   const table = options.lithologyTable === null ? null : (options.lithologyTable || SUBSURFACE_LITHOLOGY);
-  const hasTable = !!table && Object.keys(table).length > 0;
+  const hasTable = table===SUBSURFACE_LITHOLOGY || (!!table && Object.keys(table).length>0);
   const volume = model.subsurface;
   const columnIndex = Number.isInteger(options.columnIndex) ? options.columnIndex
     : subsurfaceColumnIndex(model, index);
@@ -264,7 +264,30 @@ const SCENIC_SURFACE_PALETTES = Object.freeze({
   monument_valley: { soil: [178, 144, 110], mineral: [180, 118, 86], plant: [104, 110, 68] }
 });
 
-export function naturalTerrainColor(model, params, index, weights = null, lithologyTable = SUBSURFACE_LITHOLOGY, prepared = null) {
+const foliagePigments = {
+  41:[75,116,45],42:[29,78,62],43:[50,100,61],52:[127,137,66],
+  71:[149,161,67],81:[158,173,83],82:[190,163,76],90:[37,98,84],95:[76,133,97]
+};
+const mineralPigments = [[150,145,138],[147,106,77],[164,118,73],[193,163,116],
+  [114,107,102],[118,134,149],[150,91,66],[197,198,181]];
+
+// Continuous visual mixtures, not inferred survey classes. Keep these separate
+// from the simulation's roughness, conductivity and land-cover measurements.
+export function surfaceFacies(model, i, g, weights) {
+  const slope=model.slope?.[i]??0, cover=model.surface?.landCover?.[i];
+  const rain=model.precipitation?.[i]??800, temp=model.temperature?.[i]??12;
+  const [,vegetation,wet,sealed]=weights;
+  const flat=1-smooth(3,18,slope);
+  const open=(1-sealed)*(1-vegetation*.85);
+  const gravel=Math.max(g.seeded ? .92 : 0, g.lithologyCode===3 ? .68 : 0,
+    unit(model.hydraulics?.depositionRisk?.[i])*.85)*flat*open;
+  const sand=(1-smooth(150,720,rain))*smooth(-3,10,temp)*(1-wet)*flat*open*(1-gravel);
+  const marsh=Math.max(cover===90||cover===95 ? .9 : 0,smooth(.48,.96,wet))*flat*(1-sealed);
+  const frost=(1-smooth(-6,1,temp))*smooth(120,620,rain)*(1-smooth(30,58,slope))*open;
+  return [gravel,sand,marsh,frost];
+}
+
+export function naturalTerrainColor(model, params, index, weights = null, lithologyTable = SUBSURFACE_LITHOLOGY, prepared = null, masks = null) {
   if (model.height[index] <= (Number(params?.seaLevel) || 0)) return [142, 151, 132];
   const geomorphology = prepared || surfaceGeomorphology(model, params, index, { lithologyTable });
   const [rock, vegetation, wet, sealed] = weights || [geomorphology.rock, geomorphology.vegetation, geomorphology.wet, geomorphology.sealed];
@@ -312,13 +335,24 @@ export function naturalTerrainColor(model, params, index, weights = null, lithol
   // a clay plain stop sharing one regolith tone.
   const lithologyColor = lithologyTable?.[geomorphology.lithologyCode]?.color || lithologyTable?.[0]?.color || null;
   const cover = unit(geomorphology.regolith ?? 0) + unit(geomorphology.scree ?? 0);
+  if (!dedicatedScenic) {
+    const pigment=foliagePigments[model.surface?.landCover?.[index]];
+    if (pigment) plant=plant.map((v,c)=>v*.32+pigment[c]*.68);
+    mineral=mineralPigments[geomorphology.lithologyCode]||mineral;
+  }
+  const [gravel,sand,marsh,frost]=masks||surfaceFacies(model,index,geomorphology,[rock,vegetation,wet,sealed]);
   const regolithTone = lithologyColor && !dedicatedScenic
     ? soil.map((value, channel) => value * 0.72 + lithologyColor[channel] * 0.28)
     : soil;
   const surfaceColor = regolithTone.map((value, channel) => {
     const natural = value * (1 - rock - vegetation) * (0.75 + 0.25 * unit(cover))
       + mineral[channel] * rock + plant[channel] * vegetation;
-    return (natural * (1 - sealed) + 136 * sealed) * (1 - wet * 0.18);
+    let tint=natural*(1-sealed)+136*sealed;
+    tint+=( [168,149,119][channel]-tint)*gravel*.81;
+    tint+=( [224,184,120][channel]-tint)*sand*.87;
+    tint+=( [49,96,76][channel]-tint)*marsh*.68;
+    tint*=1-wet*.16;
+    return tint+([217,229,236][channel]-tint)*frost;
   });
   if (model.terminalBasin) {
     const heightAbovePan = model.height[index] - model.terminalBasin.elevationM;

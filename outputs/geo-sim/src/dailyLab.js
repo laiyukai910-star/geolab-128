@@ -1,7 +1,8 @@
 import { dailyInputFromLayers, dailyRowsCsv, difficultRunInput, evaluateDailyFlow } from "./dailyHydrology.js";
 
 const $=id=>document.getElementById(id);
-const t=(zh,en)=>globalThis.__geoLabLocale?.locale==="zh-CN"?zh:en;
+import { phrase } from "./interfaceLanguages.js";
+const t=(zh,en)=>globalThis.__geoLabLocale?.locale==="zh-CN"?zh:phrase(en);
 const fmt=(v,digits=2)=>Number.isFinite(v)?v.toFixed(digits):"—";
 const make=(tag,text)=>{
   const node=document.createElement(tag);

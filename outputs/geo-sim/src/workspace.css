@@ -176,6 +176,18 @@ dialog::backdrop{background:#05101899}
 .viewport{display:grid;grid-template-rows:minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);container-type:inline-size}
 .viewport .scene,.viewport .camera-tools,.viewport #imageryCredit,.viewport .scene-tools{grid-area:1/1/2/2}
 .viewport .scene{position:relative;min-height:0;min-width:0;overflow:hidden}
+#cutProfile{grid-area:1/1/2/2;position:relative;align-self:end;justify-self:center;margin:0 0 12px;z-index:2;width:min(86%,calc(100% - 132px));padding:10px 14px 8px;background:#101d22f7;border:1px solid #465c62;border-radius:6px;font-size:12px;color:#e5f3f4;font-variant-numeric:tabular-nums}
+#catalogFilter{width:100%;margin-bottom:8px}
+@media(min-width:1000px){:root:lang(ru){--rail-w:94px}}
+#cutProfile header{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#cutProfile input{flex:1;min-width:60px;accent-color:#78e4c6}
+#cutProfile button{display:flex;gap:6px;align-items:center;background:none;padding:2px 6px;color:#92ebd7;font-size:12px}
+#cutProfile .cutPlot{position:relative;margin:7px 0;cursor:crosshair}
+#cutProfile canvas{display:block;width:100%;height:clamp(58px,12vh,130px);touch-action:none}
+#cutProfile .cutPlot i{position:absolute;inset:0 auto 0 50%;border-left:1px solid white;pointer-events:none}
+#cutProfile output{display:block;line-height:18px}
+#cutProfile output b{color:#88edff}
+@container(max-width:740px){#cutProfile{width:calc(100% - 24px);margin-bottom:64px;padding:6px 10px}#cutProfile header{gap:4px}}
 #imageryCredit{bottom:8px}
 #overview{grid-row:2;grid-column:1;position:relative;background:#10191e;color:#ecf4f6;border-top:1px solid #33454c}
 #overview .topbar{position:static;max-width:none;border-radius:0;padding:4px 14px;gap:14px;background:#1a282e;pointer-events:auto;flex-wrap:wrap;row-gap:2px}

@@ -2,7 +2,8 @@ import * as icons from "../vendor/maps/icons.js";
 import {scenicWindow} from "./scenicRegions.js";
 
 const $ = id => document.getElementById(id);
-const local = pair => pair.split("|")[globalThis.__geoLabLocale?.locale === "zh-CN" ? 0 : 1];
+import { phrase } from "./interfaceLanguages.js";
+const local = pair => phrase(pair.split("|")[globalThis.__geoLabLocale?.locale === "zh-CN" ? 0 : 1]);
 const glyph = name => icons.createElement(icons[name], {width:18,height:18,"stroke-width":1.8,"aria-hidden":"true"});
 const jumpGroups = {
   data:[["aoiLat","坐标|Location"],["demFile","文件|Files"],["surfacePatchType","地表编辑|Surface"],["infraType","设施|Facilities"],["loadDataLayers","加载|Load"]],

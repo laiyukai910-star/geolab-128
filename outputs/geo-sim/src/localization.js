@@ -1,7 +1,10 @@
 const STORAGE_KEY = "geolab.locale";
+import { phrase, supportedLocale, hasPhrase } from "./interfaceLanguages.js";
 const DEFAULT_LOCALE = "en";
 
 const EXACT = Object.freeze({
+  "生态模型库": "Ecology library",
+  "搜索模型或生态群落": "Search models or habitats",
   "气象预设": "Weather presets",
   "选择预设": "Choose preset",
   "静风": "Calm",
@@ -668,7 +671,7 @@ export function translate(source) {
 
 function readStoredLocale() {
   try {
-    return localStorage.getItem(STORAGE_KEY) === "zh-CN" ? "zh-CN" : DEFAULT_LOCALE;
+    return supportedLocale(localStorage.getItem(STORAGE_KEY));
   } catch {
     return DEFAULT_LOCALE;
   }
@@ -680,9 +683,11 @@ function readStoredLocale() {
  * JavaScript goes through this instead, so a status line or readout follows the language selector both
  * ways. In Node (tests, reports) there is no document, so the default English interface applies.
  */
-export function localize(source) {
-  const lang = typeof document !== "undefined" ? document.documentElement.lang : "";
-  return lang === "zh-CN" ? source : translate(source);
+export function localize(source, lang = globalThis.document?.documentElement?.lang || DEFAULT_LOCALE) {
+  if (lang === "zh-CN") return source;
+  const direct = phrase(source, lang);
+  // Some Japanese labels are identical to the Chinese source (e.g. 流速).
+  return direct !== source || hasPhrase(source,lang) ? direct : phrase(translate(source), lang);
 }
 
 export function setupLocalization() {
@@ -692,18 +697,16 @@ export function setupLocalization() {
   const attributeSources = new WeakMap();
   const attributeNames = ["title", "aria-label", "placeholder"];
 
-  const isSkipped = (node) => node?.parentElement?.closest?.("[data-i18n-skip]");
+  // The workspace owns data-label text, including Japanese phrases with shared Han characters.
+  const isSkipped = (node) => node?.parentElement?.closest?.("[data-i18n-skip],[data-label]");
 
   function renderText(node) {
     if (!node || node.nodeType !== Node.TEXT_NODE || isSkipped(node)) return;
-    let source = textSources.get(node);
+    const prior = textSources.get(node);
     const current = node.nodeValue || "";
-    const translated = source === undefined ? null : translate(source);
-    if (source === undefined || (current !== source && current !== translated)) {
-      source = current;
-      textSources.set(node, source);
-    }
-    const next = locale === "en" ? translate(source) : source;
+    const source = prior?.output === current ? prior.source : current;
+    const next = localize(source, locale);
+    textSources.set(node, {source, output: next});
     if (current !== next) node.nodeValue = next;
   }
 
@@ -714,14 +717,11 @@ export function setupLocalization() {
       sources = new Map();
       attributeSources.set(element, sources);
     }
-    let source = sources.get(name);
+    const prior = sources.get(name);
     const current = element.getAttribute(name) || "";
-    const translated = source === undefined ? null : translate(source);
-    if (source === undefined || (current !== source && current !== translated)) {
-      source = current;
-      sources.set(name, source);
-    }
-    const next = locale === "en" ? translate(source) : source;
+    const source = prior?.output === current ? prior.source : current;
+    const next = localize(source, locale);
+    sources.set(name, {source, output: next});
     if (current !== next) element.setAttribute(name, next);
   }
 
@@ -741,9 +741,9 @@ export function setupLocalization() {
   }
 
   function applyLocale(nextLocale = locale) {
-    locale = nextLocale === "zh-CN" ? "zh-CN" : "en";
+    locale = supportedLocale(nextLocale);
     document.documentElement.lang = locale;
-    document.title = locale === "en" ? "GeoLab 128 | Geographic Simulation" : "GeoLab 128 | 地理演算程序";
+    document.title = "GeoLab 128 | " + ({en:"Geographic Simulation","zh-CN":"地理演算程序",ru:"Географическое моделирование",ja:"地理シミュレーション"})[locale];
     applying = true;
     renderTree(document.body);
     applying = false;

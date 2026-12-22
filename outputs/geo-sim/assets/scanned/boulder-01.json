@@ -1,0 +1,21 @@
+{
+  "source": "https://polyhaven.com/a/boulder_01",
+  "license": "CC0-1.0",
+  "sourceDimensionsM": [
+    1.272135615348816,
+    1.830334186553955,
+    1.0038301944732666
+  ],
+  "lods": [
+    {
+      "file": "boulder-01-detail.glb",
+      "triangles": 18000,
+      "bytes": 3492984
+    },
+    {
+      "file": "boulder-01-distant.glb",
+      "triangles": 900,
+      "bytes": 56620
+    }
+  ]
+}

@@ -289,6 +289,18 @@ export function constrainTerrainCamera(model, config, baseY, camera, target = nu
   return true;
 }
 
+// OrbitControls infers the next radius from the eye and pivot every frame.
+// A one-sided lift feeds the penetration back into that radius on each drag.
+export function constrainTerrainOrbit(model, config, baseY, camera, target) {
+  const previousY = camera.position.y;
+  if (!constrainTerrainCamera(model, config, baseY, camera)) return false;
+  if (target) {
+    target.y += camera.position.y - previousY;
+    camera.lookAt(target);
+  }
+  return true;
+}
+
 export function underwaterFocus(model, config) {
   let best = null, score = 0;
   for (let i = 0; i < model.height.length; i++) {

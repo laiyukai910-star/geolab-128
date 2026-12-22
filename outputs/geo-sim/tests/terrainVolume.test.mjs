@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 registerHooks({ resolve(s, c, next) { return next(s === "three" ? new URL("../vendor/three/three.module.js", import.meta.url).href : s, c); } });
-const { buildTerrainVolume, volumeDisplayConfig, sampleTerrainHeight, containsTerrainPoint, constrainTerrainCamera } = await import("../src/terrainVolume.js");
+const { buildTerrainVolume, volumeDisplayConfig, sampleTerrainHeight, containsTerrainPoint, constrainTerrainCamera, constrainTerrainOrbit } = await import("../src/terrainVolume.js");
 const { createGeologyMaterial } = await import("../src/geologyMaterial.js");
 const model = {
   n: 5, sizeKm: 0.4, cellSizeKm: 0.1,
@@ -113,6 +113,20 @@ for (const [position, target] of [
   assert.deepEqual(orbitTarget, oldTarget);
   const expectedDirection = orbitTarget.clone().sub(camera.position).normalize();
   assert.ok(camera.getWorldDirection(new THREE.Vector3()).dot(expectedDirection) > 0.999999, 'the corrected frame must already face the unchanged orbit target');
+}
+{
+  const pivot = new THREE.Vector3(0, sampleTerrainHeight(model,0,0)*config.verticalScale/1000, 0);
+  const radius = 0.003;
+  let collisions = 0;
+  for (let i = 0; i < 240; i++) {
+    const angle = Math.sin(i/30)*1.35;
+    camera.position.copy(pivot).add(new THREE.Vector3(radius*Math.cos(angle), -radius*Math.sin(angle), 0));
+    if (constrainTerrainOrbit(model, config, base, camera, pivot)) collisions++;
+    assert.ok(Math.abs(camera.position.distanceTo(pivot)-radius)<1e-10);
+    assert.equal(pivot.x,0);
+    assert.equal(pivot.z,0);
+  }
+  assert.ok(collisions>0);
 }
 for (const [x, z] of [[-0.05, 0.07], [0.12, -0.11]]) {
   const surfaceY = sampleTerrainHeight(model, x, z) * config.verticalScale / 1000;

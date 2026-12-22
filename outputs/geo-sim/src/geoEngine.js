@@ -1,5 +1,6 @@
 import { parameterLayerColor, parameterLayerLegend, PARAMETER_LAYERS } from "./parameterLayers.js";
 import { buildLayerDisplay } from "./layerScale.js";
+import { FloodFrontier, drainageOrder } from "./flowGrid.js";
 import { dailyInputFromLayers, evaluateDailyFlow } from "./dailyHydrology.js";
 import { LEGACY_LAYER_KEYS } from "./layerKeys.js";
 import { nodeAreaFactor } from "./continuousGrid.js";
@@ -17478,7 +17479,7 @@ function resolvePlayaTerminal(model, params) {
 function priorityFlood(height, n, seaLevel, inlandTerminal, tree=null) {
   const filled = new Float32Array(height.length);
   const closed = new Uint8Array(height.length);
-  const heap = new MinHeap();
+  const heap = new FloodFrontier(Math.max(8,4*n));
   const pushCell = (i, elevation) => {
     closed[i] = 1;
     filled[i] = elevation;
@@ -17498,7 +17499,8 @@ function priorityFlood(height, n, seaLevel, inlandTerminal, tree=null) {
   }
 
   while (heap.length > 0) {
-    const { index, priority } = heap.pop();
+    const priority = heap.levels[0];
+    const index = heap.popIndex();
     if(tree)tree.order[tree.count++]=index;
     const x = index % n;
     const y = Math.floor(index / n);
@@ -17734,8 +17736,7 @@ function computeAccumulation(model, params) {
   const allocatedDemandMm = new Float32Array(len);
   const unmetDemandMm = new Float32Array(len);
   const flowDivergence = new Float32Array(len);
-  const sorted = Array.from({ length: len }, (_, i) => i);
-  sorted.sort((a, b) => model.filledHeight[b] - model.filledHeight[a]);
+  const sorted = drainageOrder(model.filledHeight);
   const calibration = params.externalLayers?.calibration || {};
   const infrastructure = model.infrastructureInfluence || {};
   const runoffMultiplier = lerp(1, Number(calibration.runoffMultiplier) || 1, clamp(Number(params.calibrationStrength ?? 0.75), 0, 1));
@@ -17918,7 +17919,7 @@ function rebuildRiverNetworkFromCurrentFlow(model, params) {
   const channelLength = new Float32Array(len);
   const sorted = model.sortedByHeight?.length === len
     ? model.sortedByHeight
-    : Array.from({ length: len }, (_, index) => index).sort((a, b) => model.filledHeight[b] - model.filledHeight[a]);
+    : drainageOrder(model.filledHeight);
   const isChannelCell = (index) => channelCandidate(model,index,threshold,hydrologyMask);
   const primaryReceiver = (index) => {
     if (model.flowRouting === "dinf") {
@@ -22167,59 +22168,6 @@ function hash01(x, y, seed) {
   let h = Math.imul(x, 374761393) ^ Math.imul(y, 668265263) ^ Math.imul(seed, 2246822519);
   h = Math.imul(h ^ (h >>> 13), 1274126177);
   return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-}
-
-class MinHeap {
-  constructor() {
-    this.items = [];
-  }
-
-  get length() {
-    return this.items.length;
-  }
-
-  push(index, priority) {
-    const node = { index, priority };
-    this.items.push(node);
-    this.bubbleUp(this.items.length - 1);
-  }
-
-  pop() {
-    const top = this.items[0];
-    const end = this.items.pop();
-    if (this.items.length > 0) {
-      this.items[0] = end;
-      this.sinkDown(0);
-    }
-    return top;
-  }
-
-  bubbleUp(index) {
-    while (index > 0) {
-      const parent = Math.floor((index - 1) / 2);
-      if (this.items[parent].priority <= this.items[index].priority) break;
-      [this.items[parent], this.items[index]] = [this.items[index], this.items[parent]];
-      index = parent;
-    }
-  }
-
-  sinkDown(index) {
-    const length = this.items.length;
-    while (true) {
-      let left = index * 2 + 1;
-      let right = left + 1;
-      let smallest = index;
-      if (left < length && this.items[left].priority < this.items[smallest].priority) {
-        smallest = left;
-      }
-      if (right < length && this.items[right].priority < this.items[smallest].priority) {
-        smallest = right;
-      }
-      if (smallest === index) break;
-      [this.items[smallest], this.items[index]] = [this.items[index], this.items[smallest]];
-      index = smallest;
-    }
-  }
 }
 
 function clamp(value, min, max) {

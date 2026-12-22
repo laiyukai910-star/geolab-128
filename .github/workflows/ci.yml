@@ -69,6 +69,7 @@ jobs:
           node outputs/geo-sim/tests/proceduralGeometry.test.mjs
           node outputs/geo-sim/tests/assetSurfaceFinish.test.mjs
           node outputs/geo-sim/tests/layerCatalog.test.mjs
+          node --test outputs/geo-sim/tests/geoUpgrade.test.mjs
           node outputs/geo-sim/tests/parameterLayers.test.mjs
           node --test outputs/geo-sim/tests/layerScale.test.mjs outputs/geo-sim/tests/dailyHydrology.test.mjs
           node outputs/geo-sim/tests/modelCatalog.test.mjs

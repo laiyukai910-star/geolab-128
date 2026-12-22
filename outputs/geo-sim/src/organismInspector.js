@@ -60,9 +60,16 @@ export class OrganismInspector {
     this.mesh.castShadow=true;this.mesh.receiveShadow=true;
     this.scene.add(this.mesh);this.active=true;this.controls.enabled=true;
     const box=this.mesh.geometry.boundingBox,center=box.getCenter(new THREE.Vector3()),size=box.getSize(new THREE.Vector3());
+    // Fit the studio lighting and orbit limits without modifying the source geometry or measured extent.
+    const fit=1.4/Math.max(size.x,size.y,size.z,1e-8);
+    this.mesh.scale.setScalar(fit);
+    size.multiplyScalar(fit);
+    this.mesh.position.copy(center).multiplyScalar(-fit);
+    center.set(0,0,0);
     this.controls.target.copy(center);
     const aspect=this.renderer.domElement.clientWidth/Math.max(1,this.renderer.domElement.clientHeight);
-    const distance=Math.max(size.x/Math.min(1,aspect),size.y,size.z)*1.75;
+    const distance=Math.max(size.x,size.y,size.z)*1.93/Math.min(1,aspect);
+    this.controls.maxDistance=Math.max(12,distance*2);
     this.camera.position.copy(center).add(new THREE.Vector3(0.5,0.35,1).normalize().multiplyScalar(distance));
     this.controls.update();
   }

@@ -1,0 +1,21 @@
+{
+  "source": "https://polyhaven.com/a/rock_07",
+  "license": "CC0-1.0",
+  "sourceDimensionsM": [
+    0.16888190805912018,
+    0.32027697563171387,
+    0.14372014999389648
+  ],
+  "lods": [
+    {
+      "file": "rock-07-detail.glb",
+      "triangles": 14844,
+      "bytes": 2278268
+    },
+    {
+      "file": "rock-07-distant.glb",
+      "triangles": 900,
+      "bytes": 43976
+    }
+  ]
+}

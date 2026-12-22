@@ -1100,6 +1100,7 @@ function bindUi() {
     finally {button.disabled=false;}
   });
   document.getElementById("inspectCatalogEntry")?.addEventListener("click", inspectCatalogSelection);
+  document.getElementById("catalogFilter")?.addEventListener("input", renderCatalogOptions);
   populateModelCatalog().catch(() => {
     const status = document.getElementById("catalogStatus");
     if (status) status.textContent = "模型目录未能载入。";
@@ -3214,12 +3215,12 @@ function appendParameterLayerOptions() {
   for (const group of parameterLayersByGroup()) {
     const optionGroup = document.createElement("optgroup");
     optionGroup.dataset.i18nSkip = "";
-    labels.push(zh => { optionGroup.label = zh ? group.labelZh : translate(group.labelZh); });
+    labels.push(() => { optionGroup.label = localize(group.labelZh); });
     for (const entry of group.layers) {
       const option = document.createElement("option");
       option.value = entry.id;
       labels.push(zh => {
-        option.textContent = zh ? entry.labelZh : translate(entry.labelZh);
+        option.textContent = localize(entry.labelZh);
         const unit = entry.unitZh === "—" ? "" : entry.unitZh;
         const note = zh ? entry.note : (entry.noteEn || entry.note);
         option.title = [option.textContent, unit, note].filter(Boolean).join(" · ");
@@ -3243,10 +3244,16 @@ function catalogDisplayDescription(entry, chinese = uiIsChinese()) {
 
 async function populateModelCatalog() {
   const select = document.getElementById("catalogEntry");
-  const status = document.getElementById("catalogStatus");
   if (!select) return;
-  const entries = await modelCatalogEntries();
-  catalogEntries = entries;
+  catalogEntries = await modelCatalogEntries();
+  renderCatalogOptions();
+}
+
+function renderCatalogOptions(){
+  const select = document.getElementById("catalogEntry");
+  const status = document.getElementById("catalogStatus");
+  const query = document.getElementById("catalogFilter")?.value.trim().toLowerCase() || "";
+  const entries = catalogEntries.filter(e=>!query || [e.labelZh,e.labelEn,e.groupZh,e.groupEn,e.id,e.source].join(" ").toLowerCase().includes(query));
   const zh = uiIsChinese();
   const selected = select.value;
   const groups = new Map(CATALOG_FAMILIES.map(family => [family.id, []]));
@@ -3255,17 +3262,27 @@ async function populateModelCatalog() {
   for (const family of CATALOG_FAMILIES) {
     const members = groups.get(family.id) || [];
     if (!members.length) continue;
-    const group = document.createElement("optgroup");
-    group.label = `${zh ? family.labelZh : translate(family.labelZh)} (${members.length})`;
+    let group, previous;
     for (const member of members) {
+      const title = (zh ? member.groupZh : member.groupEn) || localize(family.labelZh);
+      if (previous !== title) {
+        group = document.createElement("optgroup");
+        group.label = title;
+        select.appendChild(group);
+        previous=title;
+      }
       const option = document.createElement("option");
       option.value = `${family.id}:${member.id}`;
       option.textContent = catalogDisplayName(member, zh);
       option.title = catalogDisplayDescription(member, zh);
       group.appendChild(option);
     }
-    select.appendChild(group);
   }
+  document.getElementById("inspectCatalogEntry").disabled = entries.length===0;
+  const quality=document.getElementById("catalogQuality");
+  const updateQuality=()=>{quality.disabled=!entries.find(e=>select.value===e.family+":"+e.id)?.tiered;};
+  select.onchange=updateQuality;
+  updateQuality();
   if (selected && Array.from(select.options).some(option => option.value === selected)) select.value = selected;
   if (status) {
     const counts = catalogCounts(entries);
@@ -3276,7 +3293,7 @@ async function populateModelCatalog() {
         .join(" · ")
       : `Model catalogue: ${entries.length} models: ` + CATALOG_FAMILIES
         .filter(family => counts[family.id])
-        .map(family => `${translate(family.labelZh)} ${counts[family.id]}`)
+        .map(family => `${localize(family.labelZh)} ${counts[family.id]}`)
         .join(" · ");
   }
   refreshCatalogPreviewLine();
@@ -3320,7 +3337,7 @@ async function inspectCatalogSelection() {
 function catalogStatLine(stats, entry = null) {
   const zh = uiIsChinese();
   const name = entry ? catalogDisplayName(entry, zh) : stats.id;
-  const tier = catalogTierName(stats.tier, zh);
+  const tier = entry?.tiered === false ? (zh ? "原始网格" : "Original mesh") : catalogTierName(stats.tier, zh);
   const material = catalogMaterialName(stats.materialClass, zh);
   const triangles = stats.triangles.toLocaleString(zh ? "zh-CN" : "en-US");
   const colours = zh

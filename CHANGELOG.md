@@ -4,6 +4,17 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+- **Terrain navigation:** Preserve orbit radius and viewing direction on contact with the ground.
+  Section now faces the cut, with a movable depth plot, water-table trace and section CSV.
+- **Ecology:** Add a searchable library of 559 CC0 models in 18 packs, with automatic mesh selection
+  for 34 animal profiles and 14 plant forms. Frame previews by bounds, independently of source units.
+- **Rendering:** Distinguish gravel, dry sand, marsh and frost using local terrain and climate.
+  Add two more rock scans, with reduced meshes for distant instances.
+- **Drainage:** Store the flood frontier in typed arrays and use a stable radix pass for large
+  Float32 grids. On a local 1024² synthetic grid the median for filling and ordering alone fell
+  from 398 to 124 ms over five runs. This does not measure model startup or rendering.
+- **Languages:** Add Russian and Japanese interface choices, including the 90 map layers.
+
 - **Rust and WebAssembly:** Preserve groundwater release in the compact layer transfer and reconcile surface and groundwater contributions independently at every routing node. Reject inconsistent baseflow totals and nonannual budgets before applying annual layers.
 - **Map layers:** Use unlit analytical colours in 3D, a shared 2D/3D scale, a histogram and per-layer range locks. Added area above a threshold, JSON statistics and ASCII grid exports. Corrected units for mean discharge, accumulated area and depth to bedrock.
 - **Daily flow:** Added a separate rainfall-runoff benchmark with chronological holdout scores, daily balances, CSV and JSON. Includes an offline USGS/NOAA example. Daily imports retain long records and distinguish gaps from dry days.

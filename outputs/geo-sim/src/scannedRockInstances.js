@@ -22,7 +22,7 @@ export class ScannedRockInstances extends FoliageInstances {
     super(geometry,geometry,material,transforms,color,64,48);
     this.library=library;this.referenceReady=false;this.loadAttempted=false;this.referenceDisposed=false;
     this.fallbackMaterial=material;
-    this.userData.referenceLod={status:"placeholder",source:"Poly Haven Rock 09"};
+    this.userData.referenceLod={status:"placeholder",source:library.scan?.source || "Poly Haven Rock 09"};
   }
   update(camera) {
     super.update(camera);

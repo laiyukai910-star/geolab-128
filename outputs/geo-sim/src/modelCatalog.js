@@ -7,6 +7,7 @@ import { cc0ModelList, loadCc0Geometry, CC0_COLLECTION, CC0_ATTRIBUTION_TEXT } f
 import { createFoliageGeometry } from "./foliageGeometry.js";
 import { createOrganismGeometry, createOrganismMaterial, ORGANISM_KINDS } from "./organismGeometry.js";
 import { ScannedAssetLibrary } from "./scannedAssets.js";
+import { lifeEntries, loadLifeGeometry } from "./lifeAssets.js";
 import {
   CATALOG_REPRESENTATION,
   catalogMaterialName,
@@ -39,7 +40,8 @@ export const CATALOG_FAMILIES = Object.freeze([
   { id: "procedural", labelZh: "程序化构件", noteZh: "由代码生成，几何随细节档变化" },
   { id: "organism", labelZh: "生物形态", noteZh: "解剖形态示意，非扫描标本" },
   { id: "bundled", labelZh: "CC0 自然套件", noteZh: "随应用打包的第三方模型" },
-  { id: "scanned", labelZh: "实景扫描参考", noteZh: "摄影测量模型，含实拍贴图" }
+  { id: "scanned", labelZh: "实景扫描参考", noteZh: "摄影测量模型，含实拍贴图" },
+  { id: "life", labelZh: "生态模型库", noteZh: "CC0" }
 ]);
 
 /** The four tiers a procedural family is built at, coarsest first. */
@@ -148,6 +150,15 @@ export async function modelCatalogEntries() {
     });
   }
   entries.push(SCANNED_ENTRY);
+  for(const [index,id] of ["rock-07","boulder-01"].entries()) {
+    entries.push({...SCANNED_ENTRY,id:id+"-reference",scanIndex:index+1,
+      labelZh:"岩石扫描 "+id,labelEn:"Rock scan "+id,descriptionZh:"实景扫描 · 1K "+id,
+      descriptionEn:"Poly Haven · 1K "+id,source:"https://polyhaven.com/a/"+id.replace("-","_")});
+  }
+  if(typeof document!=="undefined"){
+    try {entries.push(...await lifeEntries());}
+    catch(e){console.warn("Life catalogue unavailable",e.message);}
+  }
   return entries;
 }
 
@@ -206,9 +217,15 @@ export async function buildCatalogAsset(entry, quality = "ultra") {
     const geometry = createOrganismGeometry(entry.id, tier);
     return { geometry, material: createOrganismMaterial(entry.id), stats: catalogStats(entry, tier, geometry) };
   }
+  if (entry.family === "life") {
+    const geometry=await loadLifeGeometry(entry.id);
+    geometry.scale(.001,.001,.001);
+    const material=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.8});
+    return {geometry,material,stats:catalogStats(entry,tier,geometry)};
+  }
   if (entry.family === "scanned") {
     catalogScannedLibrary ||= new ScannedAssetLibrary();
-    const asset = await catalogScannedLibrary.loadRock();
+    const asset = await catalogScannedLibrary.variant(entry.scanIndex ?? 0).loadRock();
     // The viewer owns what it shows, so the shared copy is cloned and the mineral finish — which a plain
     // Material.clone() does not carry — is applied to the clone.
     const geometry = asset.geometry.clone();

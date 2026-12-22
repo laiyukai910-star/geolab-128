@@ -7,6 +7,7 @@ const VARYINGS = /* glsl */`
 varying vec3 vGeoPositionM;
 varying vec4 vGeoSurface;
 varying vec4 vGeoStructure;
+varying vec4 vGeoFacies;
 uniform float geoSurfaceEnabled;
 uniform float geoSeaLevel;
 uniform float geoKd;
@@ -360,6 +361,26 @@ if (geoSurfaceEnabled > 0.5 && geoImageSpan > 0.0) {
     geoHeight += ((0.5 - riser) * 0.06 + (tread - 0.5) * 0.02) * geoProcessC.w;
   }
 
+  // Kilometre-scale weathering survives overview filtering. Ripple and pebble
+  // relief fades independently when its wavelength falls below a screen pixel.
+  float province = geoFilteredNoise(p + 517.0, 1750.0, footprint);
+  float wash = (province-.5)*.6 + (macro-.5)*.4;
+  vec3 soilWash = mix(vec3(.72,.54,.41),vec3(1.27,1.11,.8),smoothstep(-.26,.3,wash));
+  diffuseColor.rgb *= mix(vec3(1.),soilWash,looseSoil*(1.-vGeoFacies.w));
+  diffuseColor.rgb *= 1. + (coverPatch-.5)*.22*vegetation + wash*.33*(1.-sealed);
+  float gravelCover=vGeoFacies.x, sandCover=vGeoFacies.y;
+  float marshCover=vGeoFacies.z, frostCover=vGeoFacies.w;
+  float ripplePhase=dot(p.xz,geoWind)*31.416+6.*chips+2.*blocks;
+  float rippleAA=1.-smoothstep(.6,3.,fwidth(ripplePhase));
+  float bedRipple=sin(ripplePhase)*rippleAA;
+  float pebbles=smoothstep(.33,.72,grain+.22*(grit-.5))-.5;
+  float litter=(chips-.5)*.65+(meadow-.5)*.35;
+  float iceCrust=(grit-.5)*.65+(blocks-.5)*.35;
+  diffuseColor.rgb *= 1.+gravelCover*(.39*pebbles+.18*(chips-.5))
+    +sandCover*(.095*bedRipple+.23*wash)+marshCover*.42*litter+frostCover*.17*iceCrust;
+  geoHeight += gravelCover*.055*pebbles + sandCover*.008*bedRipple
+    + marshCover*.027*litter + frostCover*.013*iceCrust;
+  geoRoughness += gravelCover*.055 + sandCover*.049 - marshCover*.14 - frostCover*.07;
   float mineralSpark = smoothstep(0.61, 0.78, particles) * rock;
   float dampPores = wet * (1.0 - smoothstep(0.35, 0.65, grain)) * (1.0 - sealed);
   diffuseColor.rgb *= 1.0 - dampPores * 0.09;
@@ -444,11 +465,12 @@ export function createTerrainSurfaceMaterial() {
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader = shader.vertexShader
-      .replace("#include <common>", `#include <common>\n${VARYINGS}\nattribute vec4 terrainSurface;\nattribute vec4 terrainStructure;\nattribute float marineMask;`)
+      .replace("#include <common>", `#include <common>\n${VARYINGS}\nattribute vec4 terrainSurface;\nattribute vec4 terrainStructure;\nattribute vec4 terrainFacies;\nattribute float marineMask;`)
       .replace("#include <begin_vertex>", `#include <begin_vertex>
         vec3 geoWorld = (modelMatrix * vec4(position, 1.0)).xyz;
         vGeoPositionM = vec3(geoWorld.x, geoWorld.y / geoVerticalScale, geoWorld.z) * 1000.0;
         vGeoSurface = terrainSurface;
+        vGeoFacies = terrainFacies;
         geoMarine = marineMask;
         vGeoStructure = terrainStructure;`);
     shader.fragmentShader = shader.fragmentShader

@@ -1,5 +1,6 @@
 import { LAYER_LEGENDS, CLIMATES, aspectColor } from "./geoEngine.js";
-import { translate } from "./localization.js";
+import { localize as translate } from "./localization.js";
+import { phrase } from "./interfaceLanguages.js";
 import { layerAsciiGrid } from "./layerScale.js";
 
 let current = null;
@@ -40,7 +41,7 @@ export function updateAnalysisLegend(canvas, model, mode, display) {
 
 function renderLegend(root, legend) {
   const chinese = globalThis.__geoLabLocale?.locale === "zh-CN";
-  const key = JSON.stringify([legend, chinese]);
+  const key = JSON.stringify([legend, globalThis.__geoLabLocale?.locale]);
   if (renderKeys.get(root) === key) return;
   renderKeys.set(root, key);
   root.hidden = !legend;
@@ -54,7 +55,7 @@ function renderLegend(root, legend) {
   // Unit symbols are case-sensitive — mm/a is millimetres a year and Mm/a is megametres a year — so a
   // unit is translated but never re-cased, unlike a title or a class name.
   const unitText = source => (chinese ? source : (source === "级" ? "Order" : translate(source)));
-  root.setAttribute("aria-label", chinese ? "图例" : "Legend");
+  root.setAttribute("aria-label", local("图例","Legend"));
   const header = element("div", "analysis-legend-heading");
   header.append(element("strong", "analysis-legend-title", text(legend.titleZh)));
   if (legend.unitZh && legend.unitZh !== "—") {
@@ -71,14 +72,14 @@ function renderLegend(root, legend) {
   };
   if (legend.stats && (!legend.stats.count || legend.constant && legend.method !== "locked" && legend.method !== "fixed")) {
     root.append(row(legend.constantColor, legend.stats.count
-      ? (chinese ? "全区一致 " : "Uniform ") + format(legend.stats.min) : (chinese ? "无有效陆地数据" : "No valid land values")));
+      ? local("全区一致 ","Uniform ") + format(legend.stats.min) : local("无有效陆地数据","No valid land values")));
   } else if (legend.kind === "classes") {
     const list = element("div", "analysis-legend-classes");
     list.tabIndex = 0;
     list.setAttribute("role", "list");
     list.setAttribute("aria-label", text(legend.titleZh));
     legend.colors.forEach((color, index) => {
-      const label = !chinese && legend.labelsEn ? legend.labelsEn[index] : text(legend.labels?.[index] ?? String(index));
+      const label = !chinese && legend.labelsEn ? phrase(legend.labelsEn[index]) : text(legend.labels?.[index] ?? String(index));
       const item = row(color, label);
       item.setAttribute("role", "listitem");
       list.append(item);
@@ -110,14 +111,14 @@ function renderLegend(root, legend) {
         bin.title = count.toLocaleString();
         plot.append(bin);
       }
-      plot.title = (chinese ? "分布样本数 " : "Histogram sample ") + legend.stats.sampled;
+      plot.title = local("分布样本数 ","Histogram sample ") + legend.stats.sampled;
       root.append(plot);
     }
     bar.setAttribute("aria-hidden", "true");
     const ticks = element("div", "analysis-legend-ticks");
-    const number = new Intl.NumberFormat(chinese ? "zh-CN" : "en", { maximumSignificantDigits: 3,
+    const number = new Intl.NumberFormat(globalThis.__geoLabLocale?.locale || "en", { maximumSignificantDigits: 3,
       notation: Math.max(Math.abs(legend.min || 0), Math.abs(legend.max || 0)) >= 10000 ? "compact" : "standard" });
-    const labels = wheel ? (chinese ? ["北", "东", "南", "西", "北"] : ["N", "E", "S", "W", "N"])
+    const labels = wheel ? ({"zh-CN":["北","东","南","西","北"],ru:["С","В","Ю","З","С"],ja:["北","東","南","西","北"]}[globalThis.__geoLabLocale?.locale] ?? ["N","E","S","W","N"])
       : [legend.min, legend.scale === "log" ? Math.sqrt(legend.min * legend.max) : (legend.min + legend.max) / 2, legend.max]
         .map(value => legend.stats ? format(value, legend.max-legend.min) : number.format(value));
     labels.forEach((label, index) => {
@@ -130,14 +131,14 @@ function renderLegend(root, legend) {
       const label = [scaleName(legend.method), legend.scale === "log" ? local("对数","Log") : local("线性","Linear")];
       if (legend.stats.min < legend.min || legend.stats.max > legend.max) label.push(local("端点截色","Clipped"));
       root.append(element("div","analysis-legend-scale",label.join(" · ")));
-    } else if (legend.scale === "log") root.append(element("div", "analysis-legend-scale", chinese ? "对数刻度" : "Logarithmic scale"));
+    } else if (legend.scale === "log") root.append(element("div", "analysis-legend-scale", local("对数刻度","Logarithmic scale")));
   }
   // Any key may carry a sentence as well as a scale: which end means "more", or why the
   // domain is scenario-relative rather than fixed.
   if (legend.note && root.id!=="mapKeyScale") {
     root.append(element("p", "analysis-legend-note", chinese ? legend.note : (legend.noteEn || legend.note)));
   }
-  if (legend.background) root.append(row(legend.background, chinese ? "无河道" : "No channel"));
+  if (legend.background) root.append(row(legend.background, local("无河道","No channel")));
   if (legend.stats) {
     const keys = element("div","layer-masks");
     if (legend.separateZero) keys.append(row(legend.masks.dry,"0"));
@@ -154,7 +155,7 @@ window.addEventListener("geolab:localechange", () => {
 
 let mapState, lastDisplay;
 const byId = id => document.getElementById(id);
-const local = (zh,en) => globalThis.__geoLabLocale?.locale==="zh-CN" ? zh : en;
+const local = (zh,en) => globalThis.__geoLabLocale?.locale==="zh-CN" ? zh : phrase(en);
 function format(v,span) {
   if (!Number.isFinite(v)) return "—";
   const digits = span>0 ? Math.min(8,Math.max(3,Math.ceil(Math.log10(Math.abs(v)/span))+2)) : 4;

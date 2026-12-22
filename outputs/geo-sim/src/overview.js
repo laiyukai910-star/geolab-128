@@ -2,7 +2,8 @@ import * as icons from "../vendor/maps/icons.js";
 
 const $=id=>document.getElementById(id);
 const zh=()=>globalThis.__geoLabLocale?.locale==="zh-CN";
-const label=pair=>pair.split("|")[zh()?0:1];
+import { phrase } from "./interfaceLanguages.js";
+const label=pair=>phrase(pair.split("|")[zh()?0:1]);
 // The calibration comparison reports a source token; the overview shows the name a reader can read.
 const COMPARISON_SOURCE_LABELS=Object.freeze({
   "model-outlet":["模型出口","Model outlet"],
@@ -40,7 +41,7 @@ export function renderOverview(s){
   const hazards=s.hazards,eco=s.landscapeNetwork,wild=s.wildlife,sub=s.subsurface;
   const pulse=hazards?.eventDynamics?.currentYearPulses,cal=s.calibration;
   const hydro=s.hydraulicDiagnostics,budget=s.waterBudget,gpu=globalThis.__geoLabGpuStats;
-  const format=(x,d=0,unit="")=>Number.isFinite(x)?(Math.abs(x)<.5*10**(-d)?0:x).toLocaleString(zh()?"zh-CN":"en-US",
+  const format=(x,d=0,unit="")=>Number.isFinite(x)?(Math.abs(x)<.5*10**(-d)?0:x).toLocaleString(globalThis.__geoLabLocale?.locale || "en-US",
     {maximumFractionDigits:d,minimumFractionDigits:d})+unit:null;
   const pct=x=>Number.isFinite(x)?format(x*100,0,"%"):null;
   const index=x=>format(x,2);

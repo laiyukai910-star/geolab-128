@@ -29,6 +29,15 @@
       </header>
       <section class="viewport" aria-label="三维地形视图">
         <div id="scene" class="scene"></div>
+        <section id="cutProfile" hidden data-i18n-skip>
+          <header>
+            <strong></strong>
+            <input type="range" min="5" max="95" step="1">
+            <button type="button"><i data-symbol="Download"></i>CSV</button>
+          </header>
+          <div class="cutPlot"><canvas width="1400" height="210"></canvas><i></i></div>
+          <output></output>
+        </section>
         <div class="scene-tools">
           <div id="perspectives" data-i18n-skip>
             <button data-mode="solid" aria-pressed="true"><i data-symbol="Box"></i><span data-label="地表|Surface"></span></button>
@@ -99,8 +108,10 @@
           <div class="drawer-header-actions">
             <label class="language-control">
               <span>语言</span>
-              <select id="localeSelect" aria-label="界面语言">
+              <select id="localeSelect" data-i18n-skip aria-label="界面语言">
                 <option value="en">English</option>
+                <option value="ru" lang="ru">Русский</option>
+                <option value="ja" lang="ja">日本語</option>
                 <option value="zh-CN">简体中文</option>
               </select>
             </label>
@@ -998,6 +1009,7 @@
             <button id="leaveReferenceInspector" type="button">返回沙盘</button>
           </div>
           <p id="referenceAssetStatus" role="status" hidden></p>
+          <input type="search" id="catalogFilter" placeholder="搜索模型或生态群落" aria-label="搜索模型或生态群落">
           <div class="field-grid compact-grid model-catalog-grid">
             <label>
               模型目录

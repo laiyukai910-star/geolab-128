@@ -3,10 +3,11 @@ import { MATERIAL_FILTERING_GLSL } from "./materialFiltering.js";
 import { createGeologyMaterial } from "./geologyMaterial.js";
 import { createCaveDisplay, disposeCaveDisplay } from "./caveGeometry.js";
 import { createHabitatAssemblies, sessileHabitatSites } from "./habitatAssemblies.js";
-import { buildTerrainVolume, volumeDisplayConfig, sampleTerrainHeight, underwaterFocus, constrainTerrainCamera } from "./terrainVolume.js";
+import { buildTerrainVolume, volumeDisplayConfig, sampleTerrainHeight, underwaterFocus, constrainTerrainOrbit } from "./terrainVolume.js";
 import { createSky } from "./skyEnvironment.js";
 import { surfacePlane, marineMask } from "./continuousGrid.js";
 import { attenuation } from "./waterColumn.js";
+import { showCutProfile } from "./cutProfile.js";
 
 export function createWaterMaterial(config) {
   const uniforms = { waterLevel: { value: config.seaLevel * config.verticalScale / 1000 },
@@ -95,6 +96,7 @@ export class SceneVolume {
     this.model = model;
     this.params = params;
     this.config = volumeDisplayConfig(model, params);
+    showCutProfile(model, this.config, params);
     this.config.lightAttenuation = attenuation(params);
     const volume = buildTerrainVolume(model, this.config);
     this.baseY = volume.baseY;
@@ -173,7 +175,7 @@ export class SceneVolume {
 
   update(camera, seconds, orbitTarget = null) {
     if (!this.model) return;
-    this.stats.cameraConstrained = this.group.visible && constrainTerrainCamera(this.model, this.config, this.baseY, camera, orbitTarget);
+    this.stats.cameraConstrained = this.group.visible && constrainTerrainOrbit(this.model, this.config, this.baseY, camera, orbitTarget);
     const { verticalScale, seaLevel, sizeKm, cutX, mode } = this.config;
     const h = sampleTerrainHeight(this.model, camera.position.x, camera.position.z);
     const submerged = this.waterVisible && h !== null && (mode !== "section" || camera.position.x <= cutX)

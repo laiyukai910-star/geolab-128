@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createFoliageGeometry } from "./foliageGeometry.js";
 import { createBotanicalGeometry, createBotanicalMaterial, standBotanicalKind, speciesBotanicalKind } from "./botanicalModels.js";
+import { useLifeModel, standModel, wildlifeModels } from "./lifeAssets.js";
 import { SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { FoliageInstances } from "./foliageInstances.js";
 import { planLocalVegetationStands } from "./localVegetationStands.js";
@@ -10,7 +11,7 @@ import { REBUILT_FACILITY_KINDS } from "./facilityGeometry.js";
 import { ScannedAssetLibrary } from "./scannedAssets.js";
 import { ScannedRockInstances } from "./scannedRockInstances.js";
 import { createRiverMaterial } from "./riverMaterial.js";
-import { naturalTerrainColor, terrainSurfaceWeights, terrainVertexNormal, surfaceDetailSuitability, surfaceGeomorphology, packTerrainStructure } from "./terrainAppearance.js";
+import { naturalTerrainColor, terrainSurfaceWeights, terrainVertexNormal, surfaceDetailSuitability, surfaceGeomorphology, packTerrainStructure, surfaceFacies } from "./terrainAppearance.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
 import { lithologyDisplayColor, columnDepthEdgesM } from "./geoLithology.js";
 import { cc0GeometrySync, cc0GeometriesByCategory, CC0_ATTRIBUTION_TEXT } from "./cc0Assets.js";
@@ -951,9 +952,10 @@ export class TerrainRenderer {
       }
     } else if (mode === "section") {
       const targetY = (volume.baseY + terrainCameraFocusY(this.model, this.params)) * 0.5;
-      this.controls.target.set(cutX - sizeKm * 0.1, targetY, 0);
-      const aspectScale = Math.max(1, 1.2 / this.camera.aspect);
-      this.camera.position.set(cutX + sizeKm * 0.8 * aspectScale, targetY + sizeKm * 0.36 * aspectScale, sizeKm * 0.8 * aspectScale);
+      const distance = Math.max(sizeKm * .58 / this.camera.aspect, Math.abs(targetY-volume.baseY)*1.65)
+        / Math.tan(this.camera.fov * Math.PI / 360);
+      this.controls.target.set(cutX, targetY - distance * 0.085, 0);
+      this.camera.position.set(cutX + distance, targetY + distance * 0.075, 0);
     } else {
       this.resetCamera();
     }
@@ -2204,13 +2206,15 @@ export class TerrainRenderer {
       const tree = profile?.woody ?? ["plant-oak", "plant-birch", "plant-cedar"].includes(kind);
       const geometry = sharedGeometry(group, `local-stand:${bucketKey}`, () =>
         createBotanicalGeometry(kind, "distant", variant, profile));
-      if (tree) {
-        const detail = sharedGeometry(group, `local-stand-detail:${bucketKey}`, () =>
-          createBotanicalGeometry(kind, "high", variant, profile));
-        const lod = new FoliageInstances(detail, geometry, material, transforms, 0xffffff, detailedPerBucket, 12);
+      const lifeId = standModel(kind,profile,variant);
+      if (tree || lifeId) {
+        const detail = tree ? sharedGeometry(group, `local-stand-detail:${bucketKey}`, () =>
+          createBotanicalGeometry(kind, "high", variant, profile)) : geometry;
+        const lod = new FoliageInstances(detail, geometry, material, transforms, 0xffffff, detailedPerBucket, tree ? 12 : 8);
         lod.name = profile?.scientificName ?? `局地${kind} ${variant + 1}`;
         for (const mesh of [lod.near, lod.far]) mesh.userData.assetKind = `local-${bucketKey}`;
         group.add(lod);
+        useLifeModel(lod.near, lifeId, this.sharedGeometryCache, true);
         continue;
       }
       const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
@@ -2266,10 +2270,14 @@ export class TerrainRenderer {
       if (!species || !agents.length) continue;
       activeSpeciesCount += 1;
       const states = agents.map((agent) => wildlifeAgentRenderState(model, this.params, agent, species, visualScale));
-      for (const part of wildlifePartPlan(species)) {
+      const lifeId = wildlifeModels[species.id];
+      const parts = wildlifePartPlan(species);
+      for (const part of parts) {
         const kind = wildlifeProceduralKind(species, part);
-        if (!partBatches.has(kind)) partBatches.set(kind, { kind, entries: [] });
-        const batch = partBatches.get(kind);
+        const reference = part.id === "organism" ? lifeId : null;
+        const batchKey = reference ? kind+":"+reference : kind;
+        if (!partBatches.has(batchKey)) partBatches.set(batchKey, { kind, reference, entries: [] });
+        const batch = partBatches.get(batchKey);
         for (const state of states) {
           batch.entries.push({
             state,
@@ -4646,6 +4654,7 @@ function buildTerrainTiles(renderer, model) {
     geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array((tile.segX + 1) * (tile.segY + 1) * 3), 3));
     geometry.setAttribute("terrainSurface", new THREE.BufferAttribute(new Uint8Array((tile.segX + 1) * (tile.segY + 1) * 4), 4, true));
     geometry.setAttribute("terrainStructure", new THREE.BufferAttribute(new Uint8Array((tile.segX + 1) * (tile.segY + 1) * 4), 4, true));
+    geometry.setAttribute("terrainFacies", new THREE.BufferAttribute(new Uint8Array((tile.segX + 1) * (tile.segY + 1) * 4), 4, true));
     const material = createTerrainSurfaceMaterial();
     const mesh = new THREE.Mesh(geometry, material);
     const centerX = (((tile.x0 + tile.x1) / 2) / Math.max(1, model.n - 1) - 0.5) * sizeKm;
@@ -4697,6 +4706,7 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
   const normals = geometry.getAttribute("normal");
   const surfaces = geometry.getAttribute("terrainSurface");
   const structures = geometry.getAttribute("terrainStructure");
+  const facies = geometry.getAttribute("terrainFacies");
   const n = model.n;
   const verticalScale = Number(params?.verticalScale) || 1;
   const natural = viewMode === "landscape";
@@ -4738,7 +4748,9 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
           // reading (256 - byte) / 255. Write the packed bytes straight into the array instead.
           const packedStructure = packTerrainStructure(model, geomorphology);
           for (let channel = 0; channel < 4; channel += 1) structures.array[vertex * 4 + channel] = packedStructure[channel];
-          const [r, g, b] = naturalTerrainColor(model, params, modelIndex, weights, undefined, geomorphology);
+          const masks = surfaceFacies(model, modelIndex, geomorphology, weights);
+          facies.setXYZW(vertex,...masks);
+          const [r, g, b] = naturalTerrainColor(model, params, modelIndex, weights, undefined, geomorphology, masks);
           linearColor.setRGB(r / 255, g / 255, b / 255, THREE.SRGBColorSpace);
           colors.setXYZ(vertex, linearColor.r, linearColor.g, linearColor.b);
         } else {
@@ -4777,7 +4789,7 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
     colors.clearUpdateRanges?.();
     colors.addUpdateRange?.(0, colors.count * 3);
     colors.needsUpdate = true;
-    if (natural) { surfaces.needsUpdate = true; structures.needsUpdate = true; }
+    if (natural) { surfaces.needsUpdate = true; structures.needsUpdate = true; facies.needsUpdate = true; }
   }
 }
 
@@ -7709,6 +7721,14 @@ function addWildlifeInstancedBatch(group, batch, renderDetailQuality = "ultra") 
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     writeWildlifeBatchMatrices(mesh, entries, 0, true);
     group.add(mesh);
+    useLifeModel(mesh,batch.reference,group.userData.sharedGeometryCache,false,()=>{
+      const original=mesh.material;
+      mesh.material=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
+        roughness:.78,clippingPlanes:original.clippingPlanes});
+      mesh.instanceColor=null;
+      if(!group.children.some(m=>m.material===original)) original.dispose();
+      writeWildlifeBatchMatrices(mesh,entries,0,true);
+    });
     renderSets.push({ mesh, entries, kind: batch.kind, variant });
   });
   return renderSets;
@@ -7737,7 +7757,7 @@ function writeWildlifeBatchMatrices(mesh, entries, timeSeconds, refreshBounds = 
         if (ground == null) { x = state.baseX; z = state.baseZ; }
         else y = ground * state.verticalScale / 1000;
       }
-      if (part.id === "organism") y -= mesh.geometry.boundingBox.min.y * part.scale[1] * state.bodySize;
+      if (part.id === "organism") y -= mesh.geometry.boundingBox.min.y * (mesh.userData.lifeId ? 1 : part.scale[1]) * state.bodySize;
     }
     WILDLIFE_MATRIX_DUMMY.position.set(
       x + rotatedX,
@@ -7749,7 +7769,8 @@ function writeWildlifeBatchMatrices(mesh, entries, timeSeconds, refreshBounds = 
       heading + (part.ry || 0),
       (part.rz || 0) + (part.flap ? Math.sin(timeSeconds * 3.2 + state.phase) * 0.58 * part.flap : 0)
     );
-    WILDLIFE_MATRIX_DUMMY.scale.set(
+    if(mesh.userData.lifeId) WILDLIFE_MATRIX_DUMMY.scale.setScalar(state.bodySize);
+    else WILDLIFE_MATRIX_DUMMY.scale.set(
       part.scale[0] * state.bodySize,
       part.scale[1] * state.bodySize,
       part.scale[2] * state.bodySize
@@ -7831,7 +7852,7 @@ function addInstancedAsset(group, name, transforms, fallbackColor, options, prim
   const assetQuality = options.quality || group?.userData?.assetQuality || "high";
   const semanticKind = semanticAssetKind(name);
   const pipelineKind = semanticKind || name;
-  const variantCount = semanticKind && !options.geometry && options.variants !== false
+  const variantCount = semanticKind==="fractured-rock" && group.scannedAssets ? 3 : semanticKind && !options.geometry && options.variants !== false
     ? proceduralAssetVariantCount(semanticKind, assetQuality)
     : 1;
   const partitions = partitionAssetTransforms(pipelineKind, transforms, variantCount);
@@ -7861,7 +7882,7 @@ function addInstancedAsset(group, name, transforms, fallbackColor, options, prim
       group.add(lod);meshes.push(lod.near,lod.far);return;
     }
     if (semanticKind === "fractured-rock" && group.scannedAssets) {
-      const lod = new ScannedRockInstances(geometry,material,variantTransforms,fallbackColor,group.scannedAssets);
+      const lod = new ScannedRockInstances(geometry,material,variantTransforms,fallbackColor,group.scannedAssets.variant(variant));
       lod.name = `${name} reference LOD`;
       for(const mesh of [lod.near,lod.far])mesh.userData.assetKind=semanticKind;
       group.add(lod);meshes.push(lod.near,lod.far);return;
