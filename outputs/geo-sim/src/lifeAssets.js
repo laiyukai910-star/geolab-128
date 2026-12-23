@@ -3,6 +3,12 @@ import { GLTFLoader } from "../vendor/three/addons/loaders/GLTFLoader.js";
 
 const root = new URL("../assets/life/",import.meta.url);
 const names = {
+  "underwater-reef-worlds":"珊瑚礁与海藻",
+  "city-kit-commercial":"商业建筑","city-kit-suburban":"住宅",
+  "airport-terminal-and-ground-operations":"机场","cozy-farm-and-homestead":"农场",
+  "ferry-terminal-and-harbour-crossing":"港口","hydroelectric-dam-infiltration":"水坝",
+  "modern-rail-and-metro-network":"轨道交通","nuclear-power-station-and-control-room":"电力设施",
+  "ore-processing-and-haulage-plant":"工业设施","wind-and-solar-energy-farm":"风电与光伏",
   "birds-and-flying-creatures":"鸟类与飞行动物", "dense-temperate-forest-flora":"温带密林",
   "farm-livestock-and-barnyard":"家畜与家禽", "ocean-giants-kit":"海洋巨兽",
   "open-ocean-and-deep-sea-life":"远洋与深海", "outback-and-australian-wildlife":"澳洲内陆",
@@ -21,9 +27,10 @@ export async function lifeEntries() {
   }).catch(e=>{manifest=null;throw e;});
   return (await manifest).map(([id,pack,zh,en,source]) => {
     const group=pack.replace(/[-_]/g," ");
-    return {id, family:"life", pack, labelZh:zh, labelEn:en, groupZh:names[pack], groupEn:group,
+    const facility = /^(city-|airport-|cozy-|ferry-|hydroelectric-|modern-|nuclear-|ore-|wind-)/.test(pack);
+    return {id, family:facility?"facilities":"life", pack, labelZh:zh, labelEn:en, groupZh:names[pack], groupEn:group,
       descriptionZh:names[pack]+" · "+zh, descriptionEn:group+" · "+en,
-      source, licence:"CC0-1.0", tiered:false, materialClass:"organic"};
+      source, licence:"CC0-1.0", tiered:false, materialClass:facility?"mineral":"organic"};
   });
 }
 
@@ -50,7 +57,7 @@ const forms = {
 };
 export function standModel(kind,profile,variant) {
   const form = profile?.form ?? kind.slice(6).replace("bunchgrass","grass").replace("cattail","reed");
-  const choices=forms[form];
+  const choices=forms[form] ?? forms[kind.slice(6)];
   if (!choices) return null;
   let seed=variant || 0;
   for (const c of profile?.id ?? "") seed=(seed*31+c.charCodeAt(0))>>>0;
@@ -59,9 +66,18 @@ export function standModel(kind,profile,variant) {
 
 // Bake node transforms before joining. Quantized positions cannot be transformed in place:
 // a normalized 16-bit attribute would clamp the transformed coordinates to [-1,1].
-export async function loadLifeGeometry(id) {
+export async function loadLifeGeometry(id, legacy=false, bytes=null) {
   if (!/^[a-z0-9_-]+$/i.test(id)) throw Error("Invalid model ID");
-  const {scene}=await new GLTFLoader().loadAsync(new URL(id+".glb",root).href);
+  const base=legacy?new URL("../vendor/cc0/nature-kit/models/",import.meta.url):root;
+  const loader=new GLTFLoader();
+  const url=new URL(id+".glb",base).href;
+  const {scene}=await (bytes ? loader.parseAsync(bytes,base.href) : loader.loadAsync(url).catch(async error=>{
+    // A burst of local GLBs can exhaust the browser's network buffers.
+    // Retry transport errors once; never retry a bad mesh or an HTTP error.
+    if(!(error instanceof TypeError) || !/fetch|network/i.test(error.message))throw error;
+    await new Promise(resolve=>setTimeout(resolve,300));
+    return loader.loadAsync(url);
+  }));
   scene.updateMatrixWorld(true);
   const parts=[], textures=new Set(), materials=new Set();
   let count=0, indexCount=0;
@@ -77,12 +93,29 @@ export async function loadLifeGeometry(id) {
   const xyz=new Float32Array(count*3), colors=new Float32Array(count*3);
   const indices=count>65535?new Uint32Array(indexCount):new Uint16Array(indexCount);
   const point=new THREE.Vector3(), rgb=new THREE.Color();
+  const palettes=new Map(), texel=new THREE.Color(), uv=new THREE.Vector2();
   let start=0, offset=0;
   for (const node of parts) {
     const {attributes:a,index}=node.geometry;
+    const map=node.material.map;
+    if(map && a.uv && !palettes.has(map)){
+      const canvas=document.createElement("canvas");
+      canvas.width=map.image.width;canvas.height=map.image.height;
+      const ctx=canvas.getContext("2d");
+      ctx.drawImage(map.image,0,0);
+      palettes.set(map,ctx.getImageData(0,0,canvas.width,canvas.height));
+    }
+    const pixels=palettes.get(map);
     for(let i=0;i<a.position.count;i++){
       point.fromBufferAttribute(a.position,i).applyMatrix4(node.matrixWorld).toArray(xyz,(start+i)*3);
       rgb.copy(node.material.color);
+      if(pixels && a.uv){
+        map.transformUv(uv.fromBufferAttribute(a.uv,i));
+        const x=THREE.MathUtils.clamp(Math.floor(uv.x*pixels.width),0,pixels.width-1);
+        const y=THREE.MathUtils.clamp(Math.floor(uv.y*pixels.height),0,pixels.height-1);
+        const j=4*(y*pixels.width+x), p=pixels.data;
+        rgb.multiply(texel.setRGB(p[j]/255,p[j+1]/255,p[j+2]/255,THREE.SRGBColorSpace));
+      }
       if(a.color){rgb.r*=a.color.getX(i);rgb.g*=a.color.getY(i);rgb.b*=a.color.getZ(i);}
       rgb.toArray(colors,(start+i)*3);
     }
@@ -103,56 +136,68 @@ export async function loadLifeGeometry(id) {
   geometry.computeBoundingSphere();
   if(!count || !(geometry.boundingSphere.radius>0) || !Number.isFinite(geometry.boundingSphere.radius)) throw Error("Invalid geometry: "+id);
   geometry.userData.lifeId=id;
+  geometry.userData.license="CC0-1.0";
   return geometry;
 }
 
 const pending = new WeakMap();
-export function useLifeModel(mesh, id, cache, plant, ready) {
-  if (!id || !cache) return;
-  const key="life:"+id;
-  const apply=geometry=>{
-    if(!mesh.parent || (plant && !mesh.parent.parent)) return;
-    mesh.geometry=geometry;
+
+// Start loading on attachment, never from onBeforeRender: an empty or occluded
+// placeholder cannot trigger a draw and used to leave entire stands invisible.
+export function addCc0Batch(renderer,group,id,count,kind,write) {
+  if(!id || !count) return;
+  const cache=renderer.sharedGeometryCache;
+  const key="cc0:"+kind+":"+id;
+  const holder=new THREE.Group();
+  holder.name=key;
+  group.add(holder);
+  function attach(geometry) {
+    if(renderer.disposed || !holder.parent || !group.parent) return;
+    cache.set(key,geometry);
+    const material=new THREE.MeshPhysicalMaterial({color:0xffffff,vertexColors:true,
+      roughness:kind==="building"?.75:.88,side:THREE.DoubleSide});
+    const mesh=new THREE.InstancedMesh(geometry,material,count);
+    mesh.name=key;
     mesh.userData.lifeId=id;
-    mesh.boundingBox=null;
-    // The foliage partition owns a sphere covering every possible selection of near instances.
-    if(!plant) mesh.boundingSphere=null;
-    ready?.();
-  };
-  // Fetch only once an instance is drawn. Detached batches must never repopulate a disposed cache.
-  const before=mesh.onBeforeRender;
-  mesh.onBeforeRender=function(...args){
-    before.apply(this,args);
-    if(!mesh.count) return;
-    mesh.onBeforeRender=before;
-    if(!pending.has(cache)) pending.set(cache,new Map());
-    const tasks=pending.get(cache);
-    if(cache.has(key)){queueMicrotask(()=>apply(cache.get(key)));return;}
-    if(!tasks.has(key)) tasks.set(key,loadLifeGeometry(id).then(g=>{
-      const center=g.boundingBox.getCenter(new THREE.Vector3());
-      const size=g.boundingBox.getSize(new THREE.Vector3());
-      g.translate(-center.x,-center.y,-center.z);
-      if(plant){
-        const span=Math.max(size.x,size.z,1e-6);
-        g.scale(1/span,1/Math.max(size.y,1e-6),1/span);
-        const {position,color}=g.attributes;
-        const leaf=new Float32Array(position.count), uv=new Float32Array(position.count*2);
-        for(let i=0;i<leaf.length;i++){
-          leaf[i]=color.getY(i)>color.getX(i)?1:0;
-          uv[2*i]=position.getX(i)+.5;uv[2*i+1]=position.getY(i)+.5;
-        }
-        g.setAttribute("botanicalLeaf",new THREE.BufferAttribute(leaf,1));
-        g.setAttribute("uv",new THREE.BufferAttribute(uv,2));
-      }else{
-        if(size.z>size.x) g.rotateY(Math.PI/2);
-        g.scale(...Array(3).fill(1.55/Math.max(size.x,size.y,size.z)));
-      }
-      g.userData.sharedGeometryCacheOwned=true;
-      return g;
-    }).finally(()=>tasks.delete(key)));
-    tasks.get(key).then(g=>{
-      if(!mesh.parent || (plant && !mesh.parent.parent)) return;
-      cache.set(key,g);apply(g);
-    }).catch(e=>console.warn("Keeping procedural model",id,e.message));
-  };
+    write(mesh);
+    holder.add(mesh);
+    renderer.sceneVolume?.applyClipping([holder]);
+    renderer.sceneDiagnosticsDirty=true;
+  }
+  if(cache.has(key)){queueMicrotask(()=>attach(cache.get(key)));return;}
+  if(!pending.has(cache)) pending.set(cache,new Map());
+  const tasks=pending.get(cache);
+  if(!tasks.has(key))tasks.set(key,loadLifeGeometry(id).then(g=>{
+    const size=g.boundingBox.getSize(new THREE.Vector3());
+    g.center();
+    if(kind==="animal"){
+      if(size.z>size.x) g.rotateY(Math.PI/2);
+      const unit=1.55/Math.max(size.x,size.y,size.z);
+      g.scale(unit,unit,unit);
+    }else{
+      const span=Math.max(size.x,size.z,1e-6);
+      g.scale(1/span,1/Math.max(size.y,1e-6),1/span);
+    }
+    g.userData.sharedGeometryCacheOwned=true;
+    return g;
+  }).finally(()=>tasks.delete(key)));
+  tasks.get(key).then(attach).catch(error=>{
+    holder.removeFromParent();
+    console.warn("CC0 load failed",id,error.message);
+  });
 }
+
+export const facilityModels={
+  highrise:"building-skyscraper-a",office_tower:"building-skyscraper-b",hotel:"building-skyscraper-c",
+  apartment:"building-f",commercial:"building-a",residential:"building-type-a",village:"building-type-b",
+  villa:"building-type-c",urban:"building-b",civic:"building-c",hospital:"building-d",school:"building-e",
+  industrial:"13452",logistics:"13456",airport:"26087",port:"35643",powerplant:"36935",
+  wastewater:"13402",greenhouse:"19369",quarry:"13418",market:"19367",fire_station:"36944",
+  police_station:"13462",data_center:"13452",substation:"36935",metro_station:"13725",
+  windfarm:"34048",solar:"34058",solar_farm:"34058",wind_farm:"34048",dam:"29327",
+  flood_pump_station:"13438",desalination_plant:"13402",hydropower_plant:"29336",
+  geothermal_plant:"13438",water_treatment_plant:"13402",mountain_refuge:"building-type-e",
+  visitor_center:"26090",fire_watch_tower:"34054",ferry_terminal:"35643",
+  ranger_station:"building-type-d",gauging_station:"34054",evacuation_shelter:"13462",
+  river_hatchery:"13456",farm:"19367",weather_station:"34054"
+};

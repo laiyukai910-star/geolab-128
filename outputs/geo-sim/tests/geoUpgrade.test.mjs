@@ -53,12 +53,13 @@ test("all layer, parameter and group titles resolve in Japanese and Russian",()=
 
 test("the ecology catalogue only points at local, standalone GLBs",async()=>{
   registerHooks({resolve(s,c,next){return next(s==="three"?new URL("../vendor/three/three.module.js",import.meta.url).href:s,c);}});
-  const {wildlifeModels,standModel}=await import("../src/lifeAssets.js");
+  const {wildlifeModels,standModel,facilityModels}=await import("../src/lifeAssets.js");
   const root=new URL("../assets/life/",import.meta.url);
   const rows=JSON.parse(readFileSync(new URL("catalog.json",root)));
   const ids=new Set(rows.map(r=>r[0]));
   assert.equal(ids.size,rows.length);
-  assert.ok(ids.size>=559);
+  assert.ok(ids.size>=614);
+  for(const id of Object.values(facilityModels))assert.ok(ids.has(id),id);
   for(const id of Object.values(wildlifeModels))assert.ok(ids.has(id),id);
   for(const form of ["oak","maple","birch","willow","pine","cedar","umbrella","palm","fan-palm","heath","reed","grass","flower","rosette"]){
     for(let v=0;v<5;v++)assert.ok(ids.has(standModel("",{form},v)),form);

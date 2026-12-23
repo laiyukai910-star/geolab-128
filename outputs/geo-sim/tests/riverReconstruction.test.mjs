@@ -20,6 +20,9 @@ for(const args of [[-1,1,.01,.03],[1,0,.01,.03],[1,1,-.01,.03],[1,1,.01,0],[NaN,
 const model={n:5,sizeKm:0.1,height:new Float32Array(25).fill(20),riverSegments:[{from:6,to:12},{from:8,to:12},{from:12,to:18},{from:18,to:23}],
   hydraulics:{channelWidthM:new Float32Array(25).fill(4),channelDepthM:new Float32Array(25).fill(1),flowVelocity:new Float32Array(25).fill(1)}};
 const before=structuredClone(model),params={seaLevel:0,verticalScale:1,renderDetailQuality:'high'};
+const bend=buildRiverGeometry({...model,riverSegments:[{from:6,to:7},{from:7,to:12}]},params);
+assert.equal(bend.userData.riverNetwork.roundedNodes,1,'round the interior right angle, not its endpoints');
+bend.dispose();
 const mesh=buildRiverGeometry(model,params),reordered=buildRiverGeometry({...model,riverSegments:model.riverSegments.slice().reverse()},params);
 assert.deepEqual(mesh.attributes.position.array,reordered.attributes.position.array,'input ordering must not change confluences');
 assert.deepEqual(mesh.index.array,reordered.index.array);

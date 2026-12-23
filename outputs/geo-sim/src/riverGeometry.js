@@ -24,6 +24,31 @@ export function buildRiverGeometry(model,params,onReach=null) {
       depth:hydraulic(model.hydraulics?.channelDepthM,node.id,0.1),speed:hydraulic(model.hydraulics?.flowVelocity,node.id,0),distance:node.distanceM});
   }
   for(const [id,state] of states)state.level=Math.max(sea,model.height[id]+state.depth);
+  // Relax single-channel staircase bends only. Keep hydraulic stations, junctions
+  // and shore crossings fixed and screen each offset against the actual TIN.
+  let roundedNodes=0;
+  for (const {id,incoming,outgoing} of network.nodes.values()) {
+    if(incoming.length!==1 || outgoing.length!==1) continue;
+    const u=incoming[0].from, v=outgoing[0].to, state=states.get(id);
+    if(model.height[id]<=sea || model.height[u]<=sea || model.height[v]<=sea || !state.depth) continue;
+    const midpoint=point(u).lerp(point(v),.5);
+    if(midpoint.distanceToSquared(state.p)<1e-16) continue;
+    const shift=midpoint.sub(state.p).clampLength(0,model.sizeKm/(model.n-1)*.55);
+    for(const weight of [.5,.25,.125,.0625]){
+      const p=state.p.clone().addScaledVector(shift,weight);
+      const h=sampleTerrainHeight(model,p.x,p.z);
+      if(h>sea && Math.abs(h-model.height[id])<=Math.max(.02,state.depth*.45)){
+        state.p=p;
+        roundedNodes++;
+        break;
+      }
+    }
+  }
+  for(const node of network.nodes.values()){
+    const a=main(node.incoming), b=main(node.outgoing), s=states.get(node.id);
+    const d=(b?states.get(b.to):s).p.clone().sub((a?states.get(a.from):s).p);
+    if(d.lengthSq()>1e-14) s.tangent=d.normalize();
+  }
   // Sea cells have no channel hydraulics. Continue the incoming display section
   // into the receiving water instead of tapering to the zero-filled array value.
   for(const id of network.order)if(model.height[id]<=sea){
@@ -124,9 +149,12 @@ export function buildRiverGeometry(model,params,onReach=null) {
     if(filled)filledHeadEdges++;
     const direction=b.p.clone().sub(a.p).normalize(),distance=a.p.distanceTo(b.p);
     const ta=a.tangent.dot(direction)>0.15?a.tangent:direction,tb=b.tangent.dot(direction)>0.15?b.tangent:direction;
-    const curve=new THREE.CubicBezierCurve3(a.p,a.p.clone().addScaledVector(ta,distance/3),b.p.clone().addScaledVector(tb,-distance/3),b.p);
+    const curve=new THREE.CubicBezierCurve3(a.p,a.p.clone(),b.p.clone(),b.p);
     const stageA=a.level,stageB=b.level;
-    const samplePath=straight=>{
+    const samplePath=strength=>{
+      const straight=strength===0;
+      curve.v1.copy(a.p).addScaledVector(direction,(1-strength)*distance/3).addScaledVector(ta,strength*distance/3);
+      curve.v2.copy(b.p).addScaledVector(direction,-(1-strength)*distance/3).addScaledVector(tb,-strength*distance/3);
       const result=[];
       const at=t=>straight?a.p.clone().lerp(b.p,t):curve.getPoint(t);
       for(let j=1;j<subdivisions;j++){
@@ -163,9 +191,13 @@ export function buildRiverGeometry(model,params,onReach=null) {
       }
       return result;
     };
-    let samples=samplePath(false);
+    let samples=samplePath(1);
     if(!samples || samples.some(s=>s.bed>s.level+0.02)) {
-      samples=samplePath(true);straightenedEdges++;
+      for(const strength of [.5,.2,0]){
+        samples=samplePath(strength);
+        if(!strength)straightenedEdges++;
+        if(samples && samples.every(s=>s.bed<=s.level+.02))break;
+      }
     }
     if(!samples){omittedCurves++;continue;}
     const blocked=samples.some(s=>s.bed>s.level+0.02) || [[a,stageA],[b,stageB]].some(([s,level])=>{
@@ -207,6 +239,6 @@ export function buildRiverGeometry(model,params,onReach=null) {
   geometry.setIndex(fit.indices);geometry.computeVertexNormals();geometry.computeBoundingSphere();
   geometry.userData.representation="Connected hydraulic display sections, not surveyed bathymetry or a backwater solution";
   geometry.userData.riverNetwork={...network.diagnostics,nodes:network.nodes.size,edges:network.edges.length,sharedSections:nodeRows.size,junctionPatches,columns,dryEdges,submergedEdges,omittedCurves,risingHeadEdges,risingWaterSurfaceEdges,bankClippedSections,terrainConflictSections,straightenedEdges,terrainBlockedEdges,coastalEdges,
-    filledHeadEdges,groundedSections,confinedSections,insertedVertices:fit.insertedVertices,largestCorrectionM:fit.largestCorrectionM};
+    roundedNodes,filledHeadEdges,groundedSections,confinedSections,insertedVertices:fit.insertedVertices,largestCorrectionM:fit.largestCorrectionM};
   return geometry;
 }

@@ -1,9 +1,5 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { createOrganismGeometry, createOrganismMaterial } from "./organismGeometry.js";
-import { createBotanicalGeometry, createBotanicalMaterial, speciesBotanicalKind } from "./botanicalModels.js";
-import { SPECIMEN_BY_ID } from "./speciesProfiles.js";
-import { wildlifeMorphotypeIndex } from "./wildlifeMorphotypes.js";
 import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
 
 export class OrganismInspector {
@@ -20,26 +16,6 @@ export class OrganismInspector {
     this.controls=new OrbitControls(this.camera,renderer.domElement);
     this.controls.enableDamping=true;this.controls.minDistance=0.3;this.controls.maxDistance=12;
     this.controls.enabled=false;this.active=false;
-  }
-  show(kind) {
-    const profile = SPECIMEN_BY_ID.get(kind);
-    let geometry, material;
-    if (profile?.form) {
-      geometry = createBotanicalGeometry(speciesBotanicalKind(profile),"exhaustive",0,profile);
-      geometry.scale(profile.crownRatio,1,profile.crownRatio);
-      material = createBotanicalMaterial();
-    } else {
-      const anatomy = profile?.geometryClass ?? kind;
-      geometry = createOrganismGeometry(anatomy,"exhaustive",wildlifeMorphotypeIndex(profile));
-      material = createOrganismMaterial(anatomy);
-      if (profile) {
-        geometry.scale(...profile.shape);
-        material.color.setHex(profile.colorHex);
-      }
-    }
-    this.setMesh(new THREE.Mesh(geometry,material));
-    globalThis.__geoLabSpecimenStats={...geometry.userData.anatomy,kind,triangles:geometry.index.count/3,
-      scientificName:profile?.scientificName,habitat:profile?.habitat};
   }
   showReference(asset) {
     const material=asset.material.clone();material.clippingPlanes=null;

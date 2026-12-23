@@ -1,4 +1,4 @@
-# Ecology models
+# Ecology and facility models
 
 The [catalogue](catalog.json) lists each local file as
 `[file stem, collection, Chinese name, English name, source URL]`. Append `.glb` to the
@@ -6,13 +6,13 @@ stem. The mesh files are licensed under [CC0 1.0](https://creativecommons.org/pu
 
 | Publisher | Collections | Files |
 | --- | --- | ---: |
-| [3DAssets.dev](https://3dassets.dev/license) | Birds, temperate flora, livestock, ocean giants, deep sea, Australian wildlife, lake, rainforest, reptiles and amphibians, savanna, stylized trees, temperate forest ecology | 425 |
+| [3DAssets.dev](https://3dassets.dev/license) | Temperate and tropical flora, terrestrial and aquatic fauna, reef habitats, farms, energy, industry and transport | 463 |
 | [Quaternius](https://github.com/trebeljahr/quaternius-showcase/blob/main/LICENSES.md) | Ultimate Animated Animals, Animated Fish, Cute Fish, Ultimate Nature, Simple Nature | 105 |
-| [Kenney](https://kenney.nl/assets/nature-kit) | Nature Kit, additional vegetation | 29 |
+| [Kenney](https://kenney.nl/assets/nature-kit) | Nature Kit, City Kit Commercial and City Kit Suburban | 46 |
 
 Numeric IDs refer to the original 3DAssets.dev asset pages. The Quaternius and Kenney GLBs
 come from [quaternius-showcase](https://github.com/trebeljahr/quaternius-showcase/tree/main/public/glb)
-and [tge-assets](https://github.com/Hidencod/tge-assets/tree/main/packs/nature-kit), respectively.
+and [tge-assets](https://github.com/Hidencod/tge-assets/tree/main/packs), respectively.
 The older Kenney collection under vendor/cc0 is separate.
 
 Search in **Layers > Model catalogue**. GLBs are local, fetched on demand. The renderer

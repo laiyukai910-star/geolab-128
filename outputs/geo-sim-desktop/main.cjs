@@ -323,8 +323,8 @@ async function runSmokeTest(window, localUrl, externalRequests) {
       scene: globalThis.__geoLabSceneComplexityStats ? {
         profile: globalThis.__geoLabSceneComplexityStats.proceduralModeling?.profile || null,
         pipeline: globalThis.__geoLabSceneComplexityStats.proceduralModeling?.pipeline || null,
-        proceduralInstanceCount: globalThis.__geoLabSceneComplexityStats.proceduralModeling?.instanceCount || 0,
-        proceduralVariantCount: Object.keys(globalThis.__geoLabSceneComplexityStats.proceduralModeling?.variantInstances || {}).length,
+        cc0InstanceCount: Object.values(globalThis.__geoLabSceneComplexityStats.cc0Instances || {}).reduce((sum,n)=>sum+n,0),
+        cc0VariantCount: Object.keys(globalThis.__geoLabSceneComplexityStats.cc0Instances || {}).length,
         templateGeometryCount: globalThis.__geoLabSceneComplexityStats.templateGeometryCount || 0,
         templateVertexCount: globalThis.__geoLabSceneComplexityStats.templateVertexCount || 0,
         templateTriangleCount: globalThis.__geoLabSceneComplexityStats.templateTriangleCount || 0,
@@ -341,8 +341,8 @@ async function runSmokeTest(window, localUrl, externalRequests) {
     const assetPipelineReady = (
       pageState?.scene?.profile === "typed-multi-variant-physical-assets-v3" &&
       pageState?.scene?.pipeline?.implementation === "strict-typescript" &&
-      pageState?.scene?.proceduralInstanceCount > 0 &&
-      pageState?.scene?.proceduralVariantCount > 1 &&
+      pageState?.scene?.cc0InstanceCount > 0 &&
+      pageState?.scene?.cc0VariantCount > 1 &&
       pageState?.scene?.templateTriangleCount > 1000 &&
       pageState?.scene?.physicalMaterialCount > 0
     );
@@ -351,7 +351,7 @@ async function runSmokeTest(window, localUrl, externalRequests) {
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   const canvasVisual = await captureCanvasVisualReport(window);
-  const assetGeometryAudit = await auditProceduralGeometryComplexity(window);
+  const assetGeometryAudit = await auditCc0Geometry(window);
   const priorityReady = Boolean(
     latestPriorityReport?.highPriorityProcessCount >= 3 &&
     latestPriorityReport?.processes?.some((item) => item.type === "GPU" && item.status === "applied")
@@ -371,8 +371,8 @@ async function runSmokeTest(window, localUrl, externalRequests) {
       pageState?.rustAuthority?.status === "applied" &&
       pageState?.scene?.profile === "typed-multi-variant-physical-assets-v3" &&
       pageState?.scene?.pipeline?.implementation === "strict-typescript" &&
-      pageState?.scene?.proceduralInstanceCount > 0 &&
-      pageState?.scene?.proceduralVariantCount > 1 &&
+      pageState?.scene?.cc0InstanceCount > 0 &&
+      pageState?.scene?.cc0VariantCount > 1 &&
       pageState?.scene?.templateTriangleCount > 1000 &&
       pageState?.scene?.physicalMaterialCount > 0 &&
       canvasVisual.passed &&
@@ -407,44 +407,21 @@ async function runSmokeTest(window, localUrl, externalRequests) {
   app.quit();
 }
 
-async function auditProceduralGeometryComplexity(window) {
-  return window.webContents.executeJavaScript(`(async () => {
-    try {
-      const assets = await import(new URL("./src/proceduralAssets.js", location.href).href);
-      const kinds = ["broadleaf-canopy", "setback-tower", "wildlife-torso", "process-tank"];
-      const rows = [];
-      for (const kind of kinds) {
-        const counts = {};
-        for (const quality of ["high", "ultra", "exhaustive"]) {
-          const geometry = assets.createProceduralGeometry(kind, quality, 0);
-          counts[quality] = {
-            vertices: geometry.getAttribute("position")?.count || 0,
-            triangles: geometry.index ? geometry.index.count / 3 : (geometry.getAttribute("position")?.count || 0) / 3
-          };
-          geometry.dispose();
-        }
-        rows.push({
-          kind,
-          ...counts,
-          monotonic: counts.high.vertices < counts.ultra.vertices && counts.ultra.vertices < counts.exhaustive.vertices
-        });
-      }
-      const base = assets.createProceduralGeometry("broadleaf-canopy", "ultra", 0);
-      const variant = assets.createProceduralGeometry("broadleaf-canopy", "ultra", 1);
-      const a = base.getAttribute("position").array;
-      const b = variant.getAttribute("position").array;
-      let variantDifference = 0;
-      for (let i = 0; i < Math.min(a.length, b.length, 512); i += 1) variantDifference += Math.abs(a[i] - b[i]);
-      base.dispose();
-      variant.dispose();
-      return {
-        passed: rows.every((row) => row.monotonic) && variantDifference > 0.01,
-        rows,
-        variantDifference: Number(variantDifference.toFixed(6))
-      };
-    } catch (error) {
-      return { passed: false, error: error?.stack || String(error) };
+async function auditCc0Geometry(window) {
+  return window.webContents.executeJavaScript(`(async()=>{
+    const {modelCatalogEntries,buildCatalogAsset}=await import("./src/modelCatalog.js");
+    const catalog=await modelCatalogEntries();
+    const samples=[];
+    for(const id of ["6547","q-Tree2","building-type-a","rock-07-reference"]){
+      const entry=catalog.find(e=>e.id===id);
+      if(!entry)continue;
+      const {geometry,material,stats}=await buildCatalogAsset(entry);
+      samples.push({id,triangles:stats.triangles,radius:geometry.boundingSphere?.radius});
+      geometry.dispose();
+      material.dispose();
     }
+    return {samples,passed:catalog.every(e=>["bundled","life","facilities","scanned"].includes(e.family))
+      && samples.length===4 && samples.every(s=>s.triangles>0 && s.radius>0)};
   })()`);
 }
 

@@ -1,9 +1,8 @@
 import * as THREE from "three";
-import { mergeGeometries } from "../vendor/three/addons/utils/BufferGeometryUtils.js";
 import { createProceduralGeometry, PROCEDURAL_ASSET_KINDS } from "./proceduralAssets.js";
 import { proceduralMaterialProfile, proceduralAssetVariantCount } from "./assetPipeline.js";
 import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
-import { cc0ModelList, loadCc0Geometry, CC0_COLLECTION, CC0_ATTRIBUTION_TEXT } from "./cc0Assets.js";
+import { cc0ModelList, CC0_COLLECTION, CC0_ATTRIBUTION_TEXT } from "./cc0Assets.js";
 import { createFoliageGeometry } from "./foliageGeometry.js";
 import { createOrganismGeometry, createOrganismMaterial, ORGANISM_KINDS } from "./organismGeometry.js";
 import { ScannedAssetLibrary } from "./scannedAssets.js";
@@ -16,30 +15,13 @@ import {
   proceduralKindNames
 } from "./catalogNames.js";
 
-/*
- * The model catalogue.
- *
- * The workspace draws about a hundred procedural asset families, a bundled CC0 collection and one
- * scanned reference. Until now two of them could be inspected — an organism morphotype and the scanned
- * rock — which is a small window onto the largest body of authored content in the repository. This
- * module lists every registered family with the facts a reader needs in order to judge what they are
- * looking at: which family it belongs to, which material class and finish it is drawn with, how much
- * geometry it carries, and where it came from with its licence.
- *
- * A catalogue entry is a display asset, not a measurement. The triangle count describes rendered
- * geometry and says nothing about survey accuracy; a bundled tree represents a tree rather than a
- * measurement of one. Geometry is built on demand for the entry being viewed, because building every
- * family at every tier to fill a table would cost more than the table is worth.
- *
- * The preview builds through the same path the sandbox uses — the same geometry factory, the same
- * material profile, the same finish — so inspecting a family answers what it will actually look like.
- * A preview that invented its own material would answer a different question.
- */
-
+// Only local CC0 entries are published in modelCatalogEntries(). Legacy
+// factories remain available to offline geometry tools and regression tests.
 export const CATALOG_FAMILIES = Object.freeze([
   { id: "procedural", labelZh: "程序化构件", noteZh: "由代码生成，几何随细节档变化" },
   { id: "organism", labelZh: "生物形态", noteZh: "解剖形态示意，非扫描标本" },
   { id: "bundled", labelZh: "CC0 自然套件", noteZh: "随应用打包的第三方模型" },
+  { id:"facilities",labelZh:"公共领域设施",noteZh:"CC0" },
   { id: "scanned", labelZh: "实景扫描参考", noteZh: "摄影测量模型，含实拍贴图" },
   { id: "life", labelZh: "生态模型库", noteZh: "CC0" }
 ]);
@@ -111,7 +93,7 @@ export function organismCatalogEntries() {
  * manifest, so a model added to the bundle appears here without a second list to maintain.
  */
 export async function modelCatalogEntries() {
-  const entries = [...proceduralCatalogEntries(), ...organismCatalogEntries()];
+  const entries = [];
   try {
     const models = await cc0ModelList();
     for (const model of models) {
@@ -217,8 +199,8 @@ export async function buildCatalogAsset(entry, quality = "ultra") {
     const geometry = createOrganismGeometry(entry.id, tier);
     return { geometry, material: createOrganismMaterial(entry.id), stats: catalogStats(entry, tier, geometry) };
   }
-  if (entry.family === "life") {
-    const geometry=await loadLifeGeometry(entry.id);
+  if (["life","facilities","bundled"].includes(entry.family)) {
+    const geometry=await loadLifeGeometry(entry.id,entry.family==="bundled");
     geometry.scale(.001,.001,.001);
     const material=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,roughness:.8});
     return {geometry,material,stats:catalogStats(entry,tier,geometry)};
@@ -234,14 +216,7 @@ export async function buildCatalogAsset(entry, quality = "ultra") {
     applyAssetSurfaceFinish(material, "mineral", { kind: "fractured-rock", bounds: geometry.boundingBox });
     return { geometry, material, stats: catalogStats(entry, tier, geometry) };
   }
-  if (entry.family === "bundled") {
-    const loaded = await loadCc0Geometry(entry.id);
-    const geometry = loaded.parts.length === 1 ? loaded.parts[0].clone() : mergeGeometries(loaded.parts, false);
-    if (!geometry) throw new Error(`Bundled model ${entry.id} could not be merged`);
-    geometry.computeBoundingBox();
-    geometry.computeBoundingSphere();
-    return { geometry, material: catalogMaterial(entry), stats: catalogStats(entry, tier, geometry) };
-  }
+  if (entry.family !== "procedural") throw new Error("Unknown catalogue entry");
   const geometry = entry.id === "broadleaf-canopy" || entry.id === "layered-conifer"
     ? createFoliageGeometry(entry.id === "layered-conifer", tier, 0, true)
     : createProceduralGeometry(entry.id, tier, 0);

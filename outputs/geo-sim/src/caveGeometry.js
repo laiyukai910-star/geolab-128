@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { MarchingCubes } from "../vendor/three/addons/objects/MarchingCubes.js";
 import { caveDistance, cavePlanPassages } from "./caveField.js";
-import { createOrganismGeometry, createOrganismMaterial } from "./organismGeometry.js";
+import { loadLifeGeometry } from "./lifeAssets.js";
 import { createGeologyMaterial } from "./geologyMaterial.js";
 import { lithologyDisplayColor } from "./geoLithology.js";
 import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
@@ -81,7 +81,7 @@ export function createCaveDisplay(plan,clippingPlanes) {
   for(let i=0;i<40;i++){
     const random=n=>{const v=Math.sin((n+1)*127.1)*43758.5453;return v-Math.floor(v);};
     const x=-0.7+random(i*2)*1.4,z=-0.2+random(i*2+1)*0.44;
-    const bounds=caveVerticalBounds(x,z);
+    const bounds=caveVerticalBounds(x,z,passages);
     if(!bounds)continue;
     for(const ceiling of [true,false]){
       const mesh=new THREE.Mesh(ceiling?dripGeometry:floorGeometry,dripMaterial);
@@ -91,11 +91,19 @@ export function createCaveDisplay(plan,clippingPlanes) {
       mesh.userData.speleothem=ceiling?'stalactite':'stalagmite';group.add(mesh);
     }
   }
-  for(const [kind,position,scale] of [["bat",[-0.18,0.13,0],0.0012],["fungus",[-0.18,-0.13,0.08],0.0008]]){
-    const mesh=new THREE.Mesh(createOrganismGeometry(kind,"high"),createOrganismMaterial(kind));
-    mesh.material.clippingPlanes=clippingPlanes;mesh.scale.setScalar(scale);
-    mesh.position.set(...position.map((v,i)=>plan.center[i]+v*plan.halfSize[i]));group.add(mesh);
-    if(kind==='fungus')mesh.position.y=plan.center[1]+caveVerticalBounds(position[0],position[2]).floor*plan.halfSize[1];
+  for(const [id,z,size,hanging] of [["20650",0,0.0012,true],["mushroom_red",0.08,0.0008,false]]){
+    const x=-0.18,bounds=caveVerticalBounds(x,z,passages);
+    if(!bounds || typeof document==="undefined")continue;
+    loadLifeGeometry(id,!hanging).then(asset=>{
+      if(group.userData.disposed){asset.dispose();return;}
+      asset.center();
+      const scale=size/(2*asset.boundingSphere.radius);
+      const mesh=new THREE.Mesh(asset,new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,clippingPlanes}));
+      mesh.userData.lifeId=id;mesh.scale.setScalar(scale);
+      const y=(hanging?bounds.roof:bounds.floor)*plan.halfSize[1]-(hanging?asset.boundingBox.max.y:asset.boundingBox.min.y)*scale;
+      mesh.position.set(plan.center[0]+x*plan.halfSize[0],plan.center[1]+y,plan.center[2]+z*plan.halfSize[2]);
+      group.add(mesh);
+    }).catch(error=>console.warn("CC0 load failed",id,error.message));
   }
   group.userData.cave={method:"explicit illustrative karst scenario",passages:5,triangles:cubes.count/3,
     hydrogeology:"not included in groundwater storage or conductance",ecology:"bat and detrital fungi exemplars; no dark-zone photosynthetic vegetation"};
@@ -104,6 +112,7 @@ export function createCaveDisplay(plan,clippingPlanes) {
 
 export function disposeCaveDisplay(group) {
   if(!group)return;
+  group.userData.disposed=true;
   const geometries=new Set(),materials=new Set();
   group.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)materials.add(o.material);});
   for(const g of geometries)g.dispose();for(const m of materials)m.dispose();group.removeFromParent();

@@ -101,9 +101,16 @@ assert.equal(table.getX(4),-1,"unclassified closure has no water table");
 section.solid.dispose();section.waterSides.dispose();section.profile.texture.dispose();
 const sea={n:3,sizeKm:1,height:new Float32Array(9).fill(-8),landscapeNetwork:{blocks:[
   {aquaticSites:{marine:[{...clear,hardBed:false,index:4,community:"seagrass"}]}}]}};
-const group=createHabitatAssemblies(sea,{},null,{x:0,z:0});
+const {loadLifeGeometry}=await import("../src/lifeAssets.js");
+const group=createHabitatAssemblies(sea,{},null,{x:0,z:0},async id=>{
+  const bytes=await (await import("node:fs/promises")).readFile(new URL("../assets/life/"+id+".glb",import.meta.url));
+  return loadLifeGeometry(id,false,bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength));
+});
 assert.equal(group.userData.habitat.instances,64);
 for(const mesh of group.children) {
+  await mesh.userData.ready;
+  assert.ok(mesh.visible && mesh.geometry.userData.license==="CC0-1.0");
+  assert.ok(Math.abs(mesh.geometry.boundingBox.min.y)<1e-6);
   assert.ok(mesh.instanceMatrix.array.every(Number.isFinite));
   assert.ok(mesh.geometry.attributes.normal.array.every(Number.isFinite));
   mesh.geometry.dispose();mesh.material.dispose();

@@ -4,6 +4,7 @@ const DEFAULT_LOCALE = "en";
 
 const EXACT = Object.freeze({
   "生态模型库": "Ecology library",
+  "公共领域设施": "CC0 facilities",
   "搜索模型或生态群落": "Search models or habitats",
   "气象预设": "Weather presets",
   "选择预设": "Choose preset",

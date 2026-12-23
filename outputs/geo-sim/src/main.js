@@ -6,6 +6,9 @@ import { bindOverview, renderOverview } from "./overview.js";
 import { scenicWindow } from "./scenicRegions.js";
 import { setupWorkspace } from "./workspace.js";
 import { mapStroke } from "./channelForm.js";
+import { wildlifeModels, standModel } from "./lifeAssets.js";
+import { speciesBotanicalKind } from "./botanicalModels.js";
+import { buildRiverNetwork } from "./riverNetwork.js";
 import { probeColumn, measureTerrain } from "./continuousGrid.js";
 import { attenuation } from "./waterColumn.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
@@ -686,6 +689,11 @@ function populateWildlifeReleaseSpeciesOptions() {
   if (selected) wildlifeReleaseSpecies.value = selected;
 }
 
+function specimenAsset(profile) {
+  if(!profile)return null;
+  return wildlifeModels[profile.id] || (profile.form ? standModel(speciesBotanicalKind(profile),profile,0) : null);
+}
+
 function populateSpeciesSpecimens() {
   const select = document.getElementById("specimenKind");
   const search = document.getElementById("specimenSearch");
@@ -699,6 +707,7 @@ function populateSpeciesSpecimens() {
     group.dataset.speciesOptions = "";
     group.label = label;
     for (const profile of profiles) {
+      if(!specimenAsset(profile))continue;
       const names = `${profile.labelZh} ${profile.labelEn} ${profile.scientificName}`;
       if (query && !names.toLowerCase().includes(query)) continue;
       const name = zh ? profile.labelZh : profile.labelEn;
@@ -708,6 +717,7 @@ function populateSpeciesSpecimens() {
     }
     if (group.children.length) select.appendChild(group);
   }
+  document.getElementById("inspectOrganism").disabled=!matches.length;
   if (matches.includes(selected) || !query) {
     if (Array.from(select.options).some(option => option.value === selected)) select.value = selected;
   } else if (matches.length) select.value = matches[0];
@@ -1079,7 +1089,11 @@ function bindUi() {
   });
   document.getElementById("playTime").addEventListener("click", toggleTimePlayback);
   document.getElementById("queueWildlifeRelease")?.addEventListener("click", queueWildlifeReleaseBatch);
-  document.getElementById("inspectOrganism")?.addEventListener("click",()=>renderer.inspectOrganism(document.getElementById("specimenKind").value));
+  document.getElementById("inspectOrganism")?.addEventListener("click",async()=>{
+    const id=specimenAsset(SPECIMEN_BY_ID.get(document.getElementById("specimenKind").value));
+    const entry=catalogEntries.find(e=>e.family==="life" && e.id===id);
+    if(entry)await inspectCatalogSelection(entry);
+  });
   populateSpeciesSpecimens();
   document.getElementById("specimenSearch").addEventListener("input", populateSpeciesSpecimens);
   document.getElementById("specimenKind").addEventListener("change", updateSpecimenHabitat);
@@ -1099,7 +1113,7 @@ function bindUi() {
     catch {status.textContent="本地扫描模型加载失败，请重试。";status.hidden=false;}
     finally {button.disabled=false;}
   });
-  document.getElementById("inspectCatalogEntry")?.addEventListener("click", inspectCatalogSelection);
+  document.getElementById("inspectCatalogEntry")?.addEventListener("click", ()=>inspectCatalogSelection());
   document.getElementById("catalogFilter")?.addEventListener("input", renderCatalogOptions);
   populateModelCatalog().catch(() => {
     const status = document.getElementById("catalogStatus");
@@ -3188,7 +3202,12 @@ function drawRiverOverlay(bounds = null) {
   ctx.globalAlpha = 0.72;
   ctx.strokeStyle = "#98e2ff";
   ctx.lineCap = "round";
-  for (const segment of model.riverSegments) {
+  const network=buildRiverNetwork(model);
+  const bend=id=>{
+    const node=network.nodes.get(id);
+    return node.incoming.length===1 && node.outgoing.length===1;
+  };
+  for (const segment of network.edges) {
     const fromX = segment.from % model.n;
     const fromY = Math.floor(segment.from / model.n);
     const toX = segment.to % model.n;
@@ -3197,8 +3216,17 @@ function drawRiverOverlay(bounds = null) {
     if(!(width>0))continue;
     ctx.lineWidth=mapStroke(width,model.cellSizeKm*1000);
     ctx.beginPath();
-    ctx.moveTo(fromX, fromY);
-    ctx.lineTo(toX, toY);
+    // Meet at edge midpoints; only one-in/one-out nodes get quadratic corners.
+    const mx=(fromX+toX)/2,my=(fromY+toY)/2;
+    if(bend(segment.from)){
+      const prev=network.nodes.get(segment.from).incoming[0].from;
+      ctx.moveTo((prev%model.n+fromX)/2,(Math.floor(prev/model.n)+fromY)/2);
+      ctx.quadraticCurveTo(fromX,fromY,mx,my);
+    }else{
+      ctx.moveTo(fromX,fromY);
+      ctx.lineTo(mx,my);
+    }
+    if(!bend(segment.to))ctx.lineTo(toX,toY);
     ctx.stroke();
   }
   ctx.restore();
@@ -3307,13 +3335,13 @@ function refreshCatalogPreviewLine() {
   if (status) status.textContent = catalogStatLine(catalogPreview.stats, catalogPreview.entry);
 }
 
-async function inspectCatalogSelection() {
+async function inspectCatalogSelection(requested) {
   const select = document.getElementById("catalogEntry");
   const status = document.getElementById("catalogStatus");
   const button = document.getElementById("inspectCatalogEntry");
   if (!select || !status) return;
   const [family, ...rest] = String(select.value).split(":");
-  const entry = (catalogEntries || []).find(candidate => candidate.family === family && candidate.id === rest.join(":"));
+  const entry = requested ?? (catalogEntries || []).find(candidate => candidate.family === family && candidate.id === rest.join(":"));
   if (!entry) { status.textContent = localize("请先选择一个模型。"); return; }
   const quality = document.getElementById("catalogQuality")?.value || "ultra";
   button.disabled = true;

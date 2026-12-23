@@ -4,6 +4,16 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+## [0.7.2]
+
+- **Rivers:** Round bends within the terrain clearance limit. Sources, junctions and
+  outlets keep their original coordinates. Flow routing and discharge are unchanged.
+- **Models:** Use CC0 assets for the model catalogue and scene objects. Add 40 facility
+  models and 15 reef and seabed models. Load instances before their first draw and
+  sample texture colours when merging meshes.
+- **Hazards:** Replace raised tiles and columns with a continuous tint on the terrain.
+  Individual hazard layers and numerical results remain available for inspection.
+
 ## [0.7.1]
 
 - **Windows x64:** Ship a portable executable with the native Rust service and offline models.

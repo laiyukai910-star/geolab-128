@@ -4,7 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f855a.svg)](LICENSE)
 [![Version](https://img.shields.io/github/v/tag/laiyukai910-star/geolab-128?label=release)](https://github.com/laiyukai910-star/geolab-128/releases)
 
-[Download GeoLab 128 for Windows x64](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.7.1/GeoLab-128-Local-0.7.1.exe) · [Release notes](https://github.com/laiyukai910-star/geolab-128/releases/tag/v0.7.1)
+[Download GeoLab 128 for Windows x64](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.7.2/GeoLab-128-Local-0.7.2.exe) · [Release notes](https://github.com/laiyukai910-star/geolab-128/releases/tag/v0.7.2)
 
 Run the portable EXE directly. It includes the desktop runtime, the native Rust service,
 the WebAssembly kernel and local models. No separate Node.js or Rust installation is needed.
@@ -94,10 +94,11 @@ results are not site-specific forecasts.
 - **Geological section:** Select Section and slide the cut east or west. The plot below the
   cut tracks depth below local ground, with the water table in cyan. Hover for layer boundaries
   or download the sampled columns, saturation and pore pressure as CSV.
-- **Models:** Search the model catalogue in Layers by name, habitat or source. The
-  [ecology collection](outputs/geo-sim/assets/life/README.md) includes 559 local GLBs from
-  18 packs. The terrain renderer uses a subset for matching wildlife and close vegetation.
-  The catalogue also includes procedural models and three rock scans.
+- **Models:** Search 649 local CC0 models in Layers by name, habitat or source.
+  The [main collection](outputs/geo-sim/assets/life/README.md) covers 614 files across
+  29 packs, alongside 32 Nature Kit models and three rock scans. The scene selects
+  models for vegetation, wildlife, facilities and seabed habitats. Objects without a
+  matching model still participate in the simulation but have no stand-in mesh.
 
 ## Feature Gallery
 

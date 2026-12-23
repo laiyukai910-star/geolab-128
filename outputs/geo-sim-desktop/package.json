@@ -1,6 +1,6 @@
 {
   "name": "geolab-128-local",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "private": true,
   "description": "Local-first 3D laboratory for coupled regional geographic scenarios",
   "main": "main.cjs",

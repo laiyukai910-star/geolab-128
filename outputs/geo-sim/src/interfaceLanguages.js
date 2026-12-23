@@ -1,4 +1,5 @@
 const messages = new Map(`
+公共领域设施|Объекты CC0|CC0 施設
 Legend|Легенда|凡例
 Uniform|Везде|一様
 No valid land values|Нет данных по суше|有効な陸域データなし

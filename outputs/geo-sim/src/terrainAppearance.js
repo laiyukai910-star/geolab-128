@@ -354,6 +354,19 @@ export function naturalTerrainColor(model, params, index, weights = null, lithol
     tint*=1-wet*.16;
     return tint+([217,229,236][channel]-tint)*frost;
   });
+  if (params.disasterMode && params.disasterMode!=="none" && model.hazards) {
+    const h=model.hazards, mode=params.disasterMode;
+    // Surface response only. Quantitative hazard layers retain their own unmodified scales.
+    const blend=(event,value,tint,amount)=>{
+      if(mode!==event && mode!=="compound")return;
+      const a=amount*smooth(.32,.96,unit(value));
+      for(let c=0;c<3;c++)surfaceColor[c]+=(tint[c]-surfaceColor[c])*a;
+    };
+    blend("drought",h.currentDroughtStress?.[index],[185,151,86],.44);
+    blend("wildfire",h.currentWildfireRisk?.[index],[135,94,53],.30);
+    blend("earthquake_landslide",h.currentLandslideRisk?.[index],[146,113,86],.39);
+    blend("storm_flood",h.currentFloodHazard?.[index],[60,125,141],.49);
+  }
   if (model.terminalBasin) {
     const heightAbovePan = model.height[index] - model.terminalBasin.elevationM;
     const crust = (1 - smooth(3, 18, heightAbovePan)) * (1 - smooth(0.6, 4, model.slope?.[index] ?? 0));

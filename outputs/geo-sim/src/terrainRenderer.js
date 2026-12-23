@@ -1,15 +1,15 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { createFoliageGeometry } from "./foliageGeometry.js";
-import { createBotanicalGeometry, createBotanicalMaterial, standBotanicalKind, speciesBotanicalKind } from "./botanicalModels.js";
-import { useLifeModel, standModel, wildlifeModels } from "./lifeAssets.js";
+import { standBotanicalKind, speciesBotanicalKind } from "./botanicalModels.js";
+import { addCc0Batch, facilityModels, standModel, wildlifeModels } from "./lifeAssets.js";
 import { SPECIMEN_BY_ID } from "./speciesProfiles.js";
 import { FoliageInstances } from "./foliageInstances.js";
 import { planLocalVegetationStands } from "./localVegetationStands.js";
 import { applyAssetSurfaceFinish } from "./assetSurfaceFinish.js";
 import { REBUILT_FACILITY_KINDS } from "./facilityGeometry.js";
 import { ScannedAssetLibrary } from "./scannedAssets.js";
-import { ScannedRockInstances } from "./scannedRockInstances.js";
+import { ScannedRockInstances, referenceRockMatrix } from "./scannedRockInstances.js";
 import { createRiverMaterial } from "./riverMaterial.js";
 import { naturalTerrainColor, terrainSurfaceWeights, terrainVertexNormal, surfaceDetailSuitability, surfaceGeomorphology, packTerrainStructure, surfaceFacies } from "./terrainAppearance.js";
 import { SUBSURFACE_LITHOLOGY } from "./lithologyTable.js";
@@ -526,7 +526,7 @@ export class TerrainRenderer {
     this.subsurfaceGroup = new THREE.Group();
     this.subsurfaceGroup.name = "地下立方体剖切";
     this.infrastructureGroup = new THREE.Group();
-    this.infrastructureGroup.name = "程序化人造环境";
+    this.infrastructureGroup.name = "CC0 设施";
     this.wildlifeGroup = new THREE.Group();
     this.wildlifeGroup.name = "动物与迁徙廊道";
     this.wildlifeRenderSets = [];
@@ -963,12 +963,6 @@ export class TerrainRenderer {
     this.controls.update();
   }
 
-  inspectOrganism(kind) {
-    this.inspectionRequest=(this.inspectionRequest||0)+1;
-    if(!this.organismInspector)this.organismInspector=new OrganismInspector(this.renderer);
-    this.controls.enabled=false;this.organismInspector.show(kind);
-  }
-
   leaveOrganismInspector() {
     this.inspectionRequest=(this.inspectionRequest||0)+1;
     this.organismInspector?.hide();this.controls.enabled=true;
@@ -1079,7 +1073,7 @@ export class TerrainRenderer {
       stageTimings.push({ name, ms: roundDiagnostic(performance.now() - stageStart) });
       updatedLayers.push(name);
     };
-    if (isTemporalViewMode(viewMode)) timed("terrain-surface-colors", () => this.updateView(viewMode));
+    if (isTemporalViewMode(viewMode) || viewMode==="landscape") timed("terrain-surface-colors", () => this.updateView(viewMode));
     timed("hazards", () => this.buildHazards3D());
     timed("wildlife", () => this.buildWildlife3D());
     timed("infrastructure", () => this.buildInfrastructure3D());
@@ -1428,6 +1422,7 @@ export class TerrainRenderer {
     const geometryMeshCounts = {};
     const geometryInstanceCounts = {};
     const proceduralGeometryInstances = {};
+    const cc0Instances = {};
     const proceduralVariantInstances = {};
     const materialTypeCounts = {};
     const materials = new Set();
@@ -1462,6 +1457,7 @@ export class TerrainRenderer {
       geometryMeshCounts[geometryType] = (geometryMeshCounts[geometryType] || 0) + 1;
       geometryInstanceCounts[geometryType] = (geometryInstanceCounts[geometryType] || 0) + instances;
       const proceduralKind = object.geometry?.userData?.proceduralKind;
+      if(object.userData.lifeId) cc0Instances[object.userData.lifeId]=(cc0Instances[object.userData.lifeId]||0)+instances;
       if (proceduralKind) {
         proceduralInstanceCount += instances;
         proceduralGeometryInstances[proceduralKind] = (proceduralGeometryInstances[proceduralKind] || 0) + instances;
@@ -1501,6 +1497,7 @@ export class TerrainRenderer {
       materialCount: materials.size,
       materialTypeCounts,
       templateGeometryCount: geometries.size,
+      cc0Instances,
       templateVertexCount,
       templateTriangleCount,
       sharedGeometryCache: {
@@ -1839,7 +1836,7 @@ export class TerrainRenderer {
       if (height === null || height <= seaLevel) return;
       // Ground each displaced object at its actual location, with a partially embedded base.
       transform.y = height * verticalScale / 1000 + transform.sy * 0.36;
-      if(bucket===buckets.rocks) {
+      if(bucket===buckets.rocks || bucket===buckets.scree) {
         transform.surfaceY=height*verticalScale/1000;
         const radius=Math.max(0.0005,Math.min(transform.sx,transform.sz)*0.5);
         const sample=(x,z)=>sampleTerrainHeight(model,x,z)??height;
@@ -1890,20 +1887,26 @@ export class TerrainRenderer {
             sz: clamp(size * 0.07 * blockScale, 0.004, 0.04), color: 0x99958b
           });
         }
-        if (elevation > maxElevation * 0.72 && temperature < 2.5 && hash01(x, y, seed + 1999) < 0.55) {
-          place(buckets.snow, {
-            x: px, z: pz, ry: angle,
-            sx: clamp(size * (0.2 + noise * 0.12), 0.005, 0.07),
-            sy: clamp(size * 0.006, 0.0005, 0.003),
-            sz: clamp(size * (0.12 + noise * 0.1), 0.005, 0.05), color: 0xe3ebe8
-          });
-        }
       }
     }
     // Moisture is already represented by the terrain material; rivers have hydraulic ribbons.
-    addInstancedBox(this.terrainDetailGroup, "岩石露头", buckets.rocks, 0x7d786d, { roughness: 0.96, metalness: 0.01 });
-    addInstancedBox(this.terrainDetailGroup, "坡麓碎屑", buckets.scree, 0x99958b, { roughness: 0.98 });
-    addInstancedBox(this.terrainDetailGroup, "高山雪斑", buckets.snow, 0xe3ebe8, { roughness: 0.72, metalness: 0.01 });
+    const outcrops=buckets.rocks.concat(buckets.scree);
+    for(let variant=0;variant<3;variant++){
+      const rows=outcrops.filter((_,index)=>index%3===variant);
+      if(!rows.length)continue;
+      const holder=new THREE.Group();
+      this.terrainDetailGroup.add(holder);
+      this.scannedAssets.variant(variant).loadRock().then(asset=>{
+        if(this.disposed || !holder.parent)return;
+        const lod=new FoliageInstances(asset.geometry,asset.distantGeometry,asset.material,rows,0xffffff,64,48);
+        rows.forEach((row,i)=>referenceRockMatrix(row,asset.geometry.boundingBox).toArray(lod.matrices,i*16));
+        lod.colors.fill(1);
+        for(const mesh of [lod.far,lod.near])mesh.userData.lifeId=asset.source;
+        holder.add(lod);
+        this.sceneVolume?.applyClipping([holder]);
+        this.sceneDiagnosticsDirty=true;
+      }).catch(error=>console.warn("CC0 rock",error.message));
+    }
     this.terrainDetail3DStats = {
       enabled: true, samplingStep: step, budgetMode: plan.mode,
       maxInstanceBudget: plan.maxTerrainDetailInstances, usedInstanceCount: plan.maxTerrainDetailInstances - remaining,
@@ -2047,7 +2050,7 @@ export class TerrainRenderer {
       if (canopy > 4.5 && !isShrubOrGrassLandCover(landCover) && vegetationType !== 5 && vegetationType !== 9) {
         const trunkHeight = Math.max(0.0025, height * 0.55);
         const conifer = vegetationType === 2 || (vegetationType !== 1 && (isConiferLandCover(landCover) || hash01(x, y, seed + 509) < 0.42));
-        const completeTree = (conifer ? CC0_CONIFER_IDS : CC0_TREE_IDS).length > 0;
+        const completeTree = true;
         if (!completeTree) buckets.trunks.push({
           x: wx,
           y: wy + trunkHeight / 2,
@@ -2119,14 +2122,13 @@ export class TerrainRenderer {
         return true;
       });
     }
-    addInstancedCylinder(group, "树干", buckets.trunks, 0x9b6a43, { radiusSegments: 7, roughness: 0.88, emissiveIntensity: 0.26 });
-    addInstancedBox(group, "阔叶冠层", buckets.broadleaf, 0x54a866, { geometryFactory: (variant) => cc0TreeGeometry(variant) || createAssetGeometry("broadleaf-canopy", budgetPlan.quality, variant), roughness: 0.96, side: THREE.DoubleSide });
-    addInstancedBox(group, "针叶林冠", buckets.conifers, 0x3b8456, { geometryFactory: (variant) => cc0ConiferGeometry(variant) || createAssetGeometry("layered-conifer", budgetPlan.quality, variant), roughness: 0.95, side: THREE.DoubleSide });
-    addInstancedBox(group, "灌草斑块", buckets.shrubs, 0x82b864, { geometryFactory: (variant) => createAssetGeometry("irregular-shrub", budgetPlan.quality, variant), roughness: 0.98, transparent: true, opacity: 0.86 });
-    addInstancedCylinder(group, "湿地芦苇", buckets.reeds, 0x86b861, { radiusSegments: 5, roughness: 0.96, transparent: true, opacity: 0.88 });
-    addInstancedBox(group, "林下植被", buckets.understory, 0x669f5b, { geometryFactory: (variant) => createAssetGeometry("understory-cluster", budgetPlan.quality, variant), roughness: 0.98, transparent: true, opacity: 0.84 });
-    addInstancedBox(group, "农田作物行", buckets.cropRows, 0xb9aa55, { roughness: 0.96, transparent: true, opacity: 0.88 });
-    addInstancedBox(group, "草簇", buckets.grassTufts, 0x9fba5d, { geometryFactory: (variant) => createAssetGeometry("crossed-grass", budgetPlan.quality, variant), roughness: 0.97, transparent: true, opacity: 0.86, side: THREE.DoubleSide });
+    const regional = { broadleaf:"q-Tree2",conifers:"k-tree-pineroundb",shrubs:"q-Bush1",
+      reeds:"q-Grass2",understory:"q-Bush2",grassTufts:"q-Grass1",cropRows:"q-Grass3" };
+    for (const [key,id] of Object.entries(regional)) {
+      const rows=buckets[key];
+      for (const row of rows) row.color=0xffffff;
+      addCc0Batch(this,group,id,rows.length,"plant",mesh=>writeInstanceTransforms(mesh,rows));
+    }
     group.visible = this.vegetationVisible;
     this.vegetation = group;
     this.scene.add(group);
@@ -2144,7 +2146,7 @@ export class TerrainRenderer {
       understoryCount: buckets.understory.length,
       cropRowCount: buckets.cropRows.length,
       grassTuftCount: buckets.grassTufts.length,
-      geometryProfile: "typed-multi-variant-vegetation-v3"
+      geometryProfile: "cc0"
     };
     if (typeof globalThis !== "undefined") globalThis.__geoLabVegetation3DStats = this.vegetation3DStats;
   }
@@ -2200,28 +2202,11 @@ export class TerrainRenderer {
     const group = new THREE.Group();
     group.name = "局地植被群落";
     bindSharedGeometryCache(group, this.sharedGeometryCache);
-    const material = createBotanicalMaterial();
-    const detailedPerBucket = Math.max(1, Math.min(28, Math.floor(90 / buckets.size)));
-    for (const [bucketKey, { kind, variant, profile, transforms }] of buckets) {
-      const tree = profile?.woody ?? ["plant-oak", "plant-birch", "plant-cedar"].includes(kind);
-      const geometry = sharedGeometry(group, `local-stand:${bucketKey}`, () =>
-        createBotanicalGeometry(kind, "distant", variant, profile));
-      const lifeId = standModel(kind,profile,variant);
-      if (tree || lifeId) {
-        const detail = tree ? sharedGeometry(group, `local-stand-detail:${bucketKey}`, () =>
-          createBotanicalGeometry(kind, "high", variant, profile)) : geometry;
-        const lod = new FoliageInstances(detail, geometry, material, transforms, 0xffffff, detailedPerBucket, tree ? 12 : 8);
-        lod.name = profile?.scientificName ?? `局地${kind} ${variant + 1}`;
-        for (const mesh of [lod.near, lod.far]) mesh.userData.assetKind = `local-${bucketKey}`;
-        group.add(lod);
-        useLifeModel(lod.near, lifeId, this.sharedGeometryCache, true);
-        continue;
-      }
-      const mesh = new THREE.InstancedMesh(geometry, material, transforms.length);
-      mesh.name = profile?.scientificName ?? `局地${kind} ${variant + 1}`;
-      mesh.userData.assetKind = `local-${bucketKey}`;
-      writeInstanceTransforms(mesh, transforms);
-      group.add(mesh);
+    for (const {kind,variant,profile,transforms} of buckets.values()) {
+      const id=standModel(kind,profile,variant);
+      const rows=transforms.sort((a,b)=>(a.x-x)**2+(a.z-z)**2-(b.x-x)**2-(b.z-z)**2)
+        .slice(0,Math.max(4,Math.floor(180/buckets.size)));
+      addCc0Batch(this,group,id,rows.length,"plant",mesh=>writeInstanceTransforms(mesh,rows));
     }
     this.localVegetation = group;
     this.vegetation.add(group);
@@ -2249,7 +2234,7 @@ export class TerrainRenderer {
         renderedAgentCount: 0,
         migrationCorridorCount: 0,
         instancedMeshCount: 0,
-        geometryProfile: "typed-multi-variant-anatomy-v3",
+        geometryProfile: "cc0",
         visualScale,
         layerNames: []
       };
@@ -2263,890 +2248,68 @@ export class TerrainRenderer {
       if (!agentsBySpecies.has(agent.speciesId)) agentsBySpecies.set(agent.speciesId, []);
       agentsBySpecies.get(agent.speciesId).push(agent);
     }
-    const partBatches = new Map();
-    let activeSpeciesCount = 0;
-    for (const [speciesId, agents] of agentsBySpecies) {
-      const species = speciesById.get(speciesId);
-      if (!species || !agents.length) continue;
-      activeSpeciesCount += 1;
-      const states = agents.map((agent) => wildlifeAgentRenderState(model, this.params, agent, species, visualScale));
-      const lifeId = wildlifeModels[species.id];
-      const parts = wildlifePartPlan(species);
-      for (const part of parts) {
-        const kind = wildlifeProceduralKind(species, part);
-        const reference = part.id === "organism" ? lifeId : null;
-        const batchKey = reference ? kind+":"+reference : kind;
-        if (!partBatches.has(batchKey)) partBatches.set(batchKey, { kind, reference, entries: [] });
-        const batch = partBatches.get(batchKey);
-        for (const state of states) {
-          batch.entries.push({
-            state,
-            part,
-            colorHex: part.colorHex ?? species.colorHex ?? 0x9a8d78,
-            lighten: part.lighten || 0
-          });
-        }
-      }
+    const stats = this.wildlife3DStats = {enabled:true, speciesCount: speciesById.size,
+      activeSpeciesCount:0, renderedAgentCount:0, migrationCorridorCount:0,instancedMeshCount:0,
+      geometryProfile:"cc0",visualScale, populationEstimate:wildlife.summary?.totalPopulationEstimate || 0,
+      meanHabitatConnectivity:wildlife.summary?.meanHabitatConnectivity || 0,layerNames:[]};
+    globalThis.__geoLabWildlife3DStats=stats;
+    for(const [speciesId,agents] of agentsBySpecies){
+      const species=speciesById.get(speciesId),id=wildlifeModels[speciesId];
+      if(!species || !id)continue;
+      const entries=agents.map(agent=>({state:wildlifeAgentRenderState(model,this.params,agent,species,visualScale)}));
+      addCc0Batch(this,this.wildlifeGroup,id,entries.length,"animal",mesh=>{
+        mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        writeWildlifeBatchMatrices(mesh,entries,0,true);
+        this.wildlifeRenderSets.push({mesh,entries});
+        stats.activeSpeciesCount++;
+        stats.renderedAgentCount+=entries.length;
+        stats.instancedMeshCount++;
+        stats.layerNames.push(id);
+      });
     }
-    for (const batch of partBatches.values()) {
-      const renderSets = addWildlifeInstancedBatch(
-        this.wildlifeGroup,
-        batch,
-        this.activeDetailBudgetPlan?.quality
-      );
-      for (const renderSet of renderSets) this.wildlifeRenderSets.push(renderSet);
-    }
-    const migrationCorridorCount = addWildlifeMigrationCorridors(
-      this.wildlifeGroup,
-      model,
-      this.params,
-      wildlife.migrationLinks || []
-    );
-    this.wildlife3DStats = {
-      enabled: true,
-      speciesCount: wildlife.species?.length || 0,
-      activeSpeciesCount,
-      renderedAgentCount: wildlife.agents.length,
-      migrationCorridorCount,
-      instancedMeshCount: this.wildlifeRenderSets.length,
-      geometryProfile: "typed-multi-variant-anatomy-v3",
-      visualScale,
-      populationEstimate: wildlife.summary?.totalPopulationEstimate || 0,
-      meanHabitatConnectivity: wildlife.summary?.meanHabitatConnectivity || 0,
-      layerNames: this.wildlifeGroup.children.map((child) => child.name)
-    };
-    if (typeof globalThis !== "undefined") globalThis.__geoLabWildlife3DStats = this.wildlife3DStats;
   }
 
   buildInfrastructure3D() {
     disposeObjectTree(this.infrastructureGroup);
-    const model = this.model;
-    const influence = model.infrastructureInfluence;
-    const budgetPlan = this.activeDetailBudgetPlan || detailBudgetPlan(model);
-    this.infrastructureGroup.userData.assetQuality = budgetPlan.quality;
-    if (!influence?.mask) {
-      const blockMicrozoneBuckets = createBlockMicrozoneBuckets();
-      const blockMicrozoneDetailPlan = pushBlockMicrozoneDetailLayers(
-        blockMicrozoneBuckets,
-        model,
-        this.params,
-        Number(this.params.verticalScale),
-        { quality: budgetPlan.quality, cache: this.blockDetailAtlasCache }
-      );
-      addBlockMicrozoneInstancedLayers(this.infrastructureGroup, blockMicrozoneBuckets);
-      this.infrastructure3DStats = {
-        buildingInstanceCount: 0,
-        damageOverlayCount: 0,
-        foundationRiskSkirtCount: 0,
-        recoveryBeaconCount: 0,
-        meanCurrentDamage: 0,
-        meanRecoveryPressure: 0,
-        meanFoundationRisk: 0,
-        diagnosticLayerBudget: budgetPlan.maxBuildingDiagnosticInstances,
-        skippedDiagnosticInstanceCount: 0,
-        facadeDetailPlan: emptyFacadeDetailPlan(Math.max(8000, Math.round((budgetPlan.maxBuildingDiagnosticInstances || 6000) * 4))),
-        buildingRealityDetailPlan: emptyBuildingRealityDetailPlan(Math.max(8000, Math.round((budgetPlan.maxBuildingDiagnosticInstances || 6000) * 4))),
-        buildingMaterialColorPlan: emptyBuildingMaterialColorPlan(),
-        facilityDetailPlan: emptyFacilityDetailPlan(),
-        adaptationDetailPlan: emptyAdaptationDetailPlan(),
-        ecosystemDiagnosticPlan: emptyInfrastructureEcosystem3DDiagnosticPlan(infrastructureEcosystem3DControls(this.params)),
-        blockMicrozoneDetailPlan,
-        layerNames: this.infrastructureGroup.children.map((child) => child.name)
-      };
-      if (typeof globalThis !== "undefined") globalThis.__geoLabInfrastructure3DStats = this.infrastructure3DStats;
-      return;
+    const model=this.model, influence=model.infrastructureInfluence;
+    const stats=this.infrastructure3DStats={buildingInstanceCount:0,instancedMeshCount:0,
+      geometryProfile:"cc0",layerNames:[],unmappedCells:0};
+    globalThis.__geoLabInfrastructure3DStats=stats;
+    if(!influence?.mask)return;
+    const batches=new Map(), cell=model.cellSizeKm || modelSizeKm(model)/(model.n-1);
+    const seed=Number(this.params.seed)||0;
+    let remaining=MAX_BUILDING_INSTANCES;
+    for(let i=0;i<influence.mask.length && remaining>0;i++){
+      if(!influence.mask[i])continue;
+      const type=INFRASTRUCTURE_CODE_TYPES[influence.typeCode?.[i]||0];
+      const id=facilityModels[type];
+      if(!id){stats.unmappedCells++;continue;}
+      const defaults=BUILDING_DEFAULTS[type] || BUILDING_DEFAULTS.custom;
+      const height=visualBuildingHeight(influence.buildingHeightM?.[i] || defaults.heightM || 8,Number(this.params.verticalScale)||1);
+      const width=Math.min(cell*.86,Math.max(height*.22,Math.min(height*3,cell*(defaults.footprint||.2))));
+      const {x,y,z}=this.indexToWorld(i);
+      const ry=infrastructureAngle(model,i,i%model.n,Math.floor(i/model.n),type,seed);
+      if(!batches.has(id))batches.set(id,[]);
+      batches.get(id).push({x,y:y+height*.49,z,ry,sx:width,sy:height,sz:width});
+      remaining--;
     }
-
-    const cell = model.cellSizeKm || modelSizeKm(model) / Math.max(1, model.n - 1);
-    const seed = Number(this.params.seed) || 0;
-    const buckets = {
-      highrise: [],
-      tunnelPortals: [],
-      utilityGalleries: [],
-      midrise: [],
-      lowrise: [],
-      roofs: [],
-      industrial: [],
-      civic: [],
-      evacuationShelters: [],
-      riverHatcheries: [],
-      waterTreatmentWorks: [],
-      ferryTerminals: [],
-      fireWatchTowers: [],
-      caps: [],
-      facadeBands: [],
-      facadeVerticals: [],
-      windowGrids: [],
-      balconies: [],
-      entrances: [],
-      roofEquipment: [],
-      roofGardens: [],
-      antennas: [],
-      buildingStructuralCores: [],
-      buildingPodiumBases: [],
-      buildingPitchedRoofPlanes: [],
-      buildingBalconyRails: [],
-      buildingServiceYards: [],
-      buildingServiceDropoffs: [],
-      buildingCoolingPlants: [],
-      buildingMechanicalScreens: [],
-      buildingFacadeServiceSlots: [],
-      landmarkTowers: [],
-      landmarkSpires: [],
-      slabs: [],
-      parkPlantings: [],
-      roads: [],
-      laneMarkings: [],
-      streetLights: [],
-      bridgePiers: [],
-      rails: [],
-      canals: [],
-      canalEdges: [],
-      levees: [],
-      dams: [],
-      spillways: [],
-      reservoirs: [],
-      runways: [],
-      runwayMarks: [],
-      railSleepers: [],
-      bridgeGuardRails: [],
-      damSpillwayGates: [],
-      airportThresholdMarks: [],
-      portQuayAprons: [],
-      portCraneMasts: [],
-      portCraneBooms: [],
-      solarPanels: [],
-      windMasts: [],
-      windBlades: [],
-      tanks: [],
-      stadiums: [],
-      solarSupports: [],
-      coolingRacks: [],
-      greenhouseRidges: [],
-      marketAwnings: [],
-      stadiumFields: [],
-      farmRows: [],
-      terraceWalls: [],
-      quarryBenches: [],
-      substationFrames: [],
-      hospitalHelipads: [],
-      schoolYards: [],
-      emergencyBays: [],
-      securityForecourts: [],
-      hotelPodiums: [],
-      officeMechanicalDecks: [],
-      clinicAmbulanceBays: [],
-      libraryCourtyards: [],
-      communityPlazas: [],
-      busBays: [],
-      waterTowerTanks: [],
-      waterTowerLegs: [],
-      observatoryDomes: [],
-      observatoryTelescopeMounts: [],
-      cableCarTowers: [],
-      cableCarCables: [],
-      cableCarPlatforms: [],
-      floodPumpIntakes: [],
-      floodPumpOutfalls: [],
-      desalinationTanks: [],
-      desalinationIntakeGalleries: [],
-      visitorCenterPlazas: [],
-      scenicOverlookDecks: [],
-      scenicOverlookRails: [],
-      trailheadKiosks: [],
-      trailheadTrailStrips: [],
-      rangerWatchTowers: [],
-      rangerYards: [],
-      gaugingStaffPlates: [],
-      gaugingSensorMasts: [],
-      ecosystemRoleNodes: [],
-      ecosystemRoleHalos: [],
-      ecosystemNetworkLinks: [],
-      serviceSignage: [],
-      adaptiveFoundationPlinths: [],
-      adaptiveSlopeRetainingWalls: [],
-      adaptiveDrainageSwales: [],
-      adaptiveWindbreakScreens: [],
-      adaptiveFirebreakStrips: [],
-      blockMicrozoneAnchors: [],
-      blockMicrozoneShelves: [],
-      blockMicrozoneBlueCorridors: [],
-      blockMicrozoneRidges: [],
-      blockMicrozoneHazardBuffers: [],
-      blockRecommendationMarkers: [],
-      blockRecommendationFootprints: [],
-      adaptivePlanMarkers: [],
-      adaptivePlanFootprints: [],
-      adaptivePlanLinks: [],
-      adaptivePlanSubsurfaceWarnings: [],
-      buildingDamageOverlays: [],
-      foundationRiskSkirts: [],
-      recoveryBeacons: []
-    };
-    let buildingBudget = MAX_BUILDING_INSTANCES;
-    let facilityBudget = MAX_FACILITY_INSTANCES;
-    let buildingInstanceCount = 0;
-    let damageSum = 0;
-    let recoveryPressureSum = 0;
-    let foundationRiskSum = 0;
-    let diagnosticBudgetRemaining = budgetPlan.maxBuildingDiagnosticInstances;
-    let skippedDiagnosticInstanceCount = 0;
-    const maxFacadeDetailInstances = Math.max(8000, Math.round((budgetPlan.maxBuildingDiagnosticInstances || 6000) * 4));
-    let facadeDetailBudgetRemaining = maxFacadeDetailInstances;
-    let facadeDetailInstanceCount = 0;
-    let skippedFacadeDetailInstanceCount = 0;
-    let buildingRealityDetailBudgetRemaining = maxFacadeDetailInstances;
-    let buildingRealityDetailInstanceCount = 0;
-    let skippedBuildingRealityDetailInstanceCount = 0;
-    const facadeTypeDetailCounts = {};
-    const facadeMaterialFamilyCounts = {};
-    const buildingRealityTypeComponentCounts = {};
-    const buildingRealityFamilyCounts = {};
-    const buildingMaterialFamilyCounts = {};
-    const buildingMaterialTypeCounts = {};
-    const buildingMaterialSamples = [];
-    let buildingMaterialSampleCount = 0;
-    let buildingMaterialLuminanceSum = 0;
-    let darkBuildingMaterialViolationCount = 0;
-    const ecosystemRoleCounts = {};
-    const ecosystemTypeCounts = {};
-    let ecosystemCellCount = 0;
-    const ecosystemVisualCandidates = [];
-
-    for (let y = 0; y < model.n; y += 1) {
-      for (let x = 0; x < model.n; x += 1) {
-        const i = y * model.n + x;
-        if (!influence.mask[i]) continue;
-        const type = INFRASTRUCTURE_CODE_TYPES[influence.typeCode?.[i] || 0] || "custom";
-        const ecosystemRole = infrastructureEcosystemRoleFor3D(type);
-        ecosystemCellCount += 1;
-        incrementRendererCount(ecosystemTypeCounts, type, 1);
-        incrementRendererCount(ecosystemRoleCounts, ecosystemRole, 1);
-        const defaults = BUILDING_DEFAULTS[type] || BUILDING_DEFAULTS.custom;
-        const base = this.indexToWorld(i);
-        const angle = infrastructureAngle(model, i, x, y, type, seed);
-        const density = Math.max(influence.buildingDensity?.[i] ?? 0, defaults.density ?? 0);
-        const heightM = Math.max(influence.buildingHeightM?.[i] ?? 0, defaults.heightM ?? 0);
-        const landmarkHeightM = influence.landmarkHeightM?.[i] ?? 0;
-        const environment = infrastructureAdaptationVisualState(model, i, influence, this.params);
-        ecosystemVisualCandidates.push({
-          index: i,
-          gridX: x,
-          gridY: y,
-          type,
-          role: ecosystemRole,
-          base,
-          angle,
-          suitability: influence.suitabilityScore?.[i] ?? 0,
-          adaptationNeed: influence.adaptationNeed?.[i] ?? 0,
-          blockId: influence.blockId?.[i] ?? -1
-        });
-
-        let facilityAdded = false;
-        if (facilityBudget > 0) {
-          const used = addFacilityCell(buckets, {
-            model,
-            seaLevel: Number(this.params.seaLevel) || 0,
-            type,
-            base,
-            cell,
-            angle,
-            seed,
-            x,
-            y,
-            heightM,
-            landmarkHeightM,
-            verticalScale: Number(this.params.verticalScale),
-            impervious: influence.imperviousFraction?.[i] ?? 0,
-            storageMm: influence.storageMm?.[i] ?? 0,
-            adaptationNeed: influence.adaptationNeed?.[i] ?? 0,
-            suitability: influence.suitabilityScore?.[i] ?? 0,
-            environment
-          });
-          facilityBudget -= used;
-          facilityAdded = used > 0;
-        }
-
-        if (facilityAdded && DEDICATED_FACILITY_TYPES.has(type)) continue;
-        if (buildingBudget <= 0 || !isBuildingType(type, density, heightM, landmarkHeightM)) continue;
-        const instanceCount = buildingInstancesFor(type, density, x, y, seed);
-        for (let k = 0; k < instanceCount && buildingBudget > 0; k += 1) {
-          const jitterScale = type === "highrise" || type === "commercial" ? 0.22 : 0.38;
-          const ox = (hash01(x + k * 19, y - k * 13, seed + 701) - 0.5) * cell * jitterScale;
-          const oz = (hash01(x - k * 11, y + k * 17, seed + 911) - 0.5) * cell * jitterScale;
-          const localHeightM = heightM * (0.82 + hash01(x + k * 7, y + k * 5, seed + 37) * 0.48);
-          const visualHeight = visualBuildingHeight(localHeightM, Number(this.params.verticalScale));
-          let footprint = buildingFootprint(type, density, cell, k, x, y, seed);
-          let depth = footprint * (0.74 + hash01(x - k * 3, y + 29, seed + 43) * 0.52);
-          ({ width: footprint, depth } = balanceBuildingPrism(type, footprint, depth, visualHeight, cell));
-          const localAngle = angle + (hash01(x + 31, y - 17, seed + k * 97) - 0.5) * 0.9;
-          const disasterVisual = buildingDisasterVisual(model, i, this.params);
-          const materialPlan = buildingMaterialColorPlan({
-            type,
-            fallback: defaults.color,
-            heightM: localHeightM,
-            widthKm: footprint,
-            depthKm: depth,
-            x,
-            y,
-            seed: seed + k,
-            disasterVisual
-          });
-          const color = materialPlan.colorHexes.baseColor;
-          buildingMaterialSampleCount += 1;
-          buildingMaterialLuminanceSum += materialPlan.relativeLuminance;
-          if (!materialPlan.isBlackBlockSafe) darkBuildingMaterialViolationCount += 1;
-          incrementRendererCount(buildingMaterialFamilyCounts, materialPlan.materialFamily, 1);
-          incrementRendererCount(buildingMaterialTypeCounts, type, 1);
-          if (buildingMaterialSamples.length < 14) {
-            buildingMaterialSamples.push({
-              type,
-              materialFamily: materialPlan.materialFamily,
-              baseColor: materialPlan.colors.baseColor,
-              roofColor: materialPlan.colors.roofColor,
-              relativeLuminance: materialPlan.relativeLuminance,
-              hazardTintClass: materialPlan.hazardTintClass
-            });
-          }
-          const transform = {
-            x: base.x + ox,
-            y: base.y + visualHeight / 2,
-            z: base.z + oz,
-            sx: footprint,
-            sy: visualHeight,
-            sz: depth,
-            ry: localAngle,
-            color
-          };
-
-          transform.authoredEnvelope = true;
-          if (type === "tunnel_portal" || type === "metro_station") continue;
-          const bucketStarts = Object.fromEntries(Object.entries(buckets).map(([key, rows]) => [key, rows.length]));
-          const site = createSiteFoundation(model, {
-            ...transform,
-            sx: footprint * (INDUSTRIAL_SILHOUETTE_TYPES.has(type) ? 1.45 : 1),
-            sz: depth * (INDUSTRIAL_SILHOUETTE_TYPES.has(type) ? 1.25 : 1)
-          }, Number(this.params.verticalScale));
-          const ground = sampleTerrainHeight(model, transform.x, transform.z);
-          if (!site && ground == null) continue;
-          if (type === "highrise" || (localHeightM >= 95 && density > 0.35)) {
-            buckets.highrise.push(transform);
-            if (!transform.authoredEnvelope) buckets.caps.push({
-              ...transform,
-              y: base.y + visualHeight + Math.min(0.08, visualHeight * 0.08) / 2,
-              sx: footprint * 0.72,
-              sy: Math.min(0.08, visualHeight * 0.08),
-              sz: depth * 0.72,
-              color: materialPlan.colorHexes.roofColor
-            });
-            if (!transform.authoredEnvelope) pushFacadeBands(buckets.facadeBands, transform, footprint, depth, localAngle, type);
-          } else if (INDUSTRIAL_SILHOUETTE_TYPES.has(type)) {
-            buckets.industrial.push({ ...transform, sx: footprint * 1.45, sz: depth * 1.25, color });
-          } else if (CIVIC_SILHOUETTE_TYPES.has(type)) {
-            buckets.civic.push(transform);
-            if (!transform.authoredEnvelope) pushFacadeBands(buckets.facadeBands, transform, footprint, depth, localAngle, type);
-          } else if (MIDRISE_SILHOUETTE_TYPES.has(type) || localHeightM >= 22) {
-            buckets.midrise.push(transform);
-            if (!transform.authoredEnvelope) pushFacadeBands(buckets.facadeBands, transform, footprint, depth, localAngle, type);
-          } else {
-            buckets.lowrise.push(transform);
-            if (!transform.authoredEnvelope && LOWRISE_ROOF_TYPES.has(type)) {
-              buckets.roofs.push({
-                x: transform.x,
-                y: base.y + visualHeight + Math.max(0.018, visualHeight * 0.16) / 2,
-                z: transform.z,
-                sx: footprint * 0.95,
-                sy: Math.max(0.018, visualHeight * 0.16),
-                sz: depth * 0.95,
-                ry: localAngle + Math.PI * 0.25,
-                color: materialPlan.colorHexes.roofColor
-              });
-            }
-          }
-          const fineDetails = pushBuildingFineDetails(
-            buckets,
-            transform,
-            type,
-            footprint,
-            depth,
-            localAngle,
-            localHeightM,
-            base.y,
-            seed + x * 31 + y * 17 + k * 101,
-            facadeDetailBudgetRemaining
-          );
-          facadeDetailBudgetRemaining -= fineDetails.added;
-          facadeDetailInstanceCount += fineDetails.added;
-          skippedFacadeDetailInstanceCount += fineDetails.skipped;
-          if (fineDetails.added > 0) {
-            facadeTypeDetailCounts[type] = (facadeTypeDetailCounts[type] || 0) + fineDetails.added;
-            facadeMaterialFamilyCounts[fineDetails.family] = (facadeMaterialFamilyCounts[fineDetails.family] || 0) + fineDetails.added;
-          }
-          const realityDetails = pushBuildingRealityDetails(
-            buckets,
-            transform,
-            type,
-            footprint,
-            depth,
-            localAngle,
-            localHeightM,
-            base.y,
-            seed + x * 43 + y * 19 + k * 131,
-            buildingRealityDetailBudgetRemaining
-          );
-          buildingRealityDetailBudgetRemaining -= realityDetails.added;
-          buildingRealityDetailInstanceCount += realityDetails.added;
-          skippedBuildingRealityDetailInstanceCount += realityDetails.skipped;
-          if (realityDetails.added > 0) {
-            buildingRealityTypeComponentCounts[type] = (buildingRealityTypeComponentCounts[type] || 0) + realityDetails.added;
-            buildingRealityFamilyCounts[realityDetails.family] = (buildingRealityFamilyCounts[realityDetails.family] || 0) + realityDetails.added;
-          }
-          const diagnosticState = normalizeDisasterVisual(disasterVisual);
-          const diagnosticResult = pushBuildingDiagnosticLayers(buckets, transform, diagnosticState, footprint, depth, localAngle, base.y, cell, diagnosticBudgetRemaining);
-          diagnosticBudgetRemaining -= diagnosticResult.added;
-          skippedDiagnosticInstanceCount += diagnosticResult.skipped;
-          const lift = (site?.top ?? ground * this.params.verticalScale / 1000) - base.y;
-          for (const [key, rows] of Object.entries(buckets)) {
-            for (let j = bucketStarts[key]; j < rows.length; j++) rows[j].y += lift;
-          }
-          if (site) {
-            // The bearing plane is poured concrete, so it takes the masonry finish rather than a flat fill.
-            const foundation = new THREE.Mesh(site.geometry, applyAssetSurfaceFinish(
-              new THREE.MeshStandardMaterial({ color: 0x85847b, roughness: 0.94 }), "masonry", { kind: "" }));
-            foundation.name = "Terrain-fitted building foundation";
-            foundation.receiveShadow = true;
-            foundation.castShadow = true;
-            this.infrastructureGroup.add(foundation);
-          }
-          buildingInstanceCount += 1;
-          damageSum += diagnosticState.damage;
-          recoveryPressureSum += diagnosticState.recoveryPressure;
-          foundationRiskSum += diagnosticState.foundationRisk;
-          buildingBudget -= 1;
-        }
-
-        if (landmarkHeightM > 1 && facilityBudget > 0) {
-          const towerHeight = visualBuildingHeight(landmarkHeightM, Number(this.params.verticalScale));
-          const towerPlan = towerPlanWidth(towerHeight, cell, 0.07, 5.6);
-          buckets.landmarkTowers.push({
-            x: base.x,
-            y: base.y + towerHeight / 2,
-            z: base.z,
-            sx: towerPlan,
-            sy: towerHeight,
-            sz: towerPlan,
-            ry: angle,
-            color: type === "wind_farm" ? 0xe2e6e2 : 0xcfd5d1
-          });
-          buckets.landmarkSpires.push({
-            x: base.x,
-            y: base.y + towerHeight + Math.min(0.18, towerHeight * 0.16) / 2,
-            z: base.z,
-            sx: Math.max(cell * 0.06, 0.026),
-            sy: Math.min(0.18, towerHeight * 0.16),
-            sz: Math.max(cell * 0.06, 0.026),
-            ry: angle,
-            color: 0xe4e9e6
-          });
-          facilityBudget -= 2;
-        }
-      }
+    for(const [id,rows] of batches){
+      addCc0Batch(this,this.infrastructureGroup,id,rows.length,"building",mesh=>{
+        writeInstanceTransforms(mesh,rows);
+        stats.buildingInstanceCount+=rows.length;
+        stats.instancedMeshCount++;
+        stats.layerNames.push(id);
+      });
     }
-
-    const blockMicrozoneDetailPlan = pushBlockMicrozoneDetailLayers(
-      buckets,
-      model,
-      this.params,
-      Number(this.params.verticalScale),
-      { quality: budgetPlan.quality, cache: this.blockDetailAtlasCache }
-    );
-    const ecosystemVisualControls = infrastructureEcosystem3DControls(this.params);
-    const ecosystemVisualPlan = pushInfrastructureEcosystemVisualLayers(buckets, ecosystemVisualCandidates, cell, ecosystemVisualControls);
-
-    addInstancedBox(this.infrastructureGroup, "退台高层塔楼", buckets.highrise, 0xb8c5c7, { geometryFactory: (variant) => createAssetGeometry("setback-tower", budgetPlan.quality, variant), roughness: 0.55, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "隧道衬砌入口", buckets.tunnelPortals, 0xd0d0c7);
-    addInstancedBox(this.infrastructureGroup, "地下管廊构筑", buckets.utilityGalleries, 0xd0d0c7);
-    addInstancedBox(this.infrastructureGroup, "围合中高层组团", buckets.midrise, 0xb8aa96, { geometryFactory: (variant) => createAssetGeometry("courtyard-midrise", budgetPlan.quality, variant), roughness: 0.7, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "错落低层住宅", buckets.lowrise, 0xc2aa8a, { geometryFactory: (variant) => createAssetGeometry("l-plan-lowrise", budgetPlan.quality, variant), roughness: 0.82, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "锯齿顶工业厂房", buckets.industrial, 0x9c9a91, { geometryFactory: (variant) => createAssetGeometry("sawtooth-industrial", budgetPlan.quality, variant), roughness: 0.78, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "多翼公共设施", buckets.civic, 0xc8bc96, { geometryFactory: (variant) => createAssetGeometry("cross-plan-civic", budgetPlan.quality, variant), roughness: 0.72, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "应急避难中心", buckets.evacuationShelters, 0xffffff, { roughness: 0.66, metalness: 0.04, emissive: 0x000000 });
-    addInstancedBox(this.infrastructureGroup, "河流育苗设施", buckets.riverHatcheries, 0xffffff, { roughness: 0.62, metalness: 0.04, emissive: 0x000000 });
-    addInstancedBox(this.infrastructureGroup, "净水处理厂", buckets.waterTreatmentWorks, 0xffffff, { roughness: 0.59, metalness: 0.05 });
-    addInstancedBox(this.infrastructureGroup, "渡轮码头", buckets.ferryTerminals, 0xffffff, { roughness: 0.64, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "火情瞭望塔", buckets.fireWatchTowers, 0xffffff, { roughness: 0.68, metalness: 0.07 });
-    addInstancedBox(this.infrastructureGroup, "四坡脊屋顶", buckets.roofs, 0x875d43, { geometryFactory: (variant) => createAssetGeometry("hipped-roof", budgetPlan.quality, variant), roughness: 0.88 });
-    addInstancedBox(this.infrastructureGroup, "塔楼顶冠", buckets.caps, 0xd7dfdf, { roughness: 0.48, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "立面横带", buckets.facadeBands, 0x66808e, { roughness: 0.56, metalness: 0.14 });
-    addInstancedBox(this.infrastructureGroup, "窗格幕墙", buckets.windowGrids, 0x93c7da, { roughness: 0.38, metalness: 0.12, transparent: true, opacity: 0.86 });
-    addInstancedBox(this.infrastructureGroup, "阳台挑板", buckets.balconies, 0x8d877d, { roughness: 0.72, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "屋顶机电", buckets.roofEquipment, 0x7e8582, { roughness: 0.62, metalness: 0.08 });
-    addInstancedCylinder(this.infrastructureGroup, "楼顶天线", buckets.antennas, 0xd8ddd7, { radiusSegments: 6, roughness: 0.48, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "设施底板", buckets.slabs, 0x72736b, { roughness: 0.85, metalness: 0.02 });
-    if (buckets.parkPlantings.length) {
-      const material = applyAssetSurfaceFinish(
-        new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, side: THREE.DoubleSide }),
-        "organic", { kind: "" });
-      const profile = foliageDetailProfile(budgetPlan.quality);
-      for (let variant = 0; variant < 3; variant++) {
-        const transforms = buckets.parkPlantings.filter(tree => tree.variant === variant);
-        if (!transforms.length) continue;
-        const detail = sharedGeometry(this.infrastructureGroup, `park-tree:${budgetPlan.quality}:${variant}:detail`, () =>
-          createFoliageGeometry(false, budgetPlan.quality, variant, true));
-        const proxy = sharedGeometry(this.infrastructureGroup, `park-tree:${variant}:proxy`, () =>
-          createFoliageGeometry(false, "distant", variant, true));
-        const lod = new FoliageInstances(detail, proxy, material, transforms, 0xffffff,
-          Math.ceil(profile.maximumDetail / 3), profile.pixelThreshold);
-        lod.name = `公园乔木 ${variant + 1}`;
-        for (const mesh of [lod.near, lod.far]) mesh.userData.assetKind = "park-tree";
-        this.infrastructureGroup.add(lod);
-      }
-    }
-    addInstancedBox(this.infrastructureGroup, "道路桥面", buckets.roads, 0x59605c, { roughness: 0.9 });
-    addInstancedBox(this.infrastructureGroup, "道路标线", buckets.laneMarkings, 0xd9d5bd, { roughness: 0.7 });
-    addInstancedCylinder(this.infrastructureGroup, "路灯与支柱", buckets.streetLights, 0xb8b9ad, { radiusSegments: 5, roughness: 0.58, metalness: 0.08 });
-    addInstancedCylinder(this.infrastructureGroup, "桥墩", buckets.bridgePiers, 0x838785, { radiusSegments: 8, roughness: 0.76, metalness: 0.03 });
-    addInstancedBox(this.infrastructureGroup, "铁路", buckets.rails, 0x646762, { roughness: 0.75, metalness: 0.18 });
-    addInstancedBox(this.infrastructureGroup, "渠道水面", buckets.canals, 0x4ea4bd, { roughness: 0.42, metalness: 0.02, transparent: true, opacity: 0.88 });
-    addInstancedBox(this.infrastructureGroup, "渠道护岸", buckets.canalEdges, 0x777a68, { roughness: 0.82 });
-    addInstancedBox(this.infrastructureGroup, "堤防", buckets.levees, 0x9a8d66, { roughness: 0.92 });
-    addInstancedBox(this.infrastructureGroup, "大坝结构", buckets.dams, 0x8f9697, { roughness: 0.78, metalness: 0.03 });
-    addInstancedBox(this.infrastructureGroup, "溢洪道", buckets.spillways, 0x5e7d86, { roughness: 0.5, metalness: 0.02, transparent: true, opacity: 0.82 });
-    addInstancedBox(this.infrastructureGroup, "跑道", buckets.runways, 0x50575a, { roughness: 0.86 });
-    addInstancedBox(this.infrastructureGroup, "跑道标线", buckets.runwayMarks, 0xdedbcc, { roughness: 0.68 });
-    addInstancedBox(this.infrastructureGroup, "光伏板", buckets.solarPanels, 0x2e5d8a, { roughness: 0.36, metalness: 0.22 });
-    addInstancedBox(this.infrastructureGroup, "风机叶片", buckets.windBlades, 0xdfe4df, { roughness: 0.5, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "水库水面", buckets.reservoirs, 0x3f9fc2, { roughness: 0.36, metalness: 0.02, transparent: true, opacity: 0.74 });
-    addInstancedBox(this.infrastructureGroup, "曲面地标塔体", buckets.landmarkTowers, 0xd6ddd9, { geometryFactory: (variant) => createAssetGeometry("tapered-landmark", budgetPlan.quality, variant), roughness: 0.5, metalness: 0.08 });
-    addInstancedCylinder(this.infrastructureGroup, "风机塔筒", buckets.windMasts, 0xdfe4df, { radiusSegments: 8, roughness: 0.5, metalness: 0.04 });
-    addInstancedCylinder(this.infrastructureGroup, "蓄水/处理罐", buckets.tanks, 0x9fa8a5, { radiusSegments: 16, roughness: 0.65, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "地标尖顶", buckets.landmarkSpires, 0xe4e9e6, { geometryFactory: (variant) => createAssetGeometry("ribbed-spire", budgetPlan.quality, variant), roughness: 0.5, metalness: 0.08 });
-    addInstancedTorus(this.infrastructureGroup, "体育场看台", buckets.stadiums, 0xaaa79b);
-    addInstancedBox(this.infrastructureGroup, "建筑损伤包络", buckets.buildingDamageOverlays, 0xcc7a5d, {
-      roughness: 0.68,
-      metalness: 0.01,
-      transparent: true,
-      opacity: 0.42,
-      emissiveIntensity: 0.34
-    });
-    addInstancedBox(this.infrastructureGroup, "基础风险裙边", buckets.foundationRiskSkirts, 0xdb9b5e, {
-      roughness: 0.82,
-      metalness: 0.01,
-      transparent: true,
-      opacity: 0.7,
-      emissiveIntensity: 0.32
-    });
-    addInstancedCylinder(this.infrastructureGroup, "恢复压力信标", buckets.recoveryBeacons, 0xf1c45f, {
-      radiusSegments: 7,
-      roughness: 0.5,
-      metalness: 0.04,
-      transparent: true,
-      opacity: 0.78,
-      emissiveIntensity: 0.52
-    });
-    addInstancedBox(this.infrastructureGroup, "立面竖肋", buckets.facadeVerticals, 0x536b73, { roughness: 0.52, metalness: 0.16 });
-    addInstancedBox(this.infrastructureGroup, "入口雨棚", buckets.entrances, 0x8a9188, { roughness: 0.62, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "屋顶绿化", buckets.roofGardens, 0x5f9d67, { roughness: 0.88, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "建筑核心筒", buckets.buildingStructuralCores, 0x6f858d, { roughness: 0.54, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "建筑裙房基座", buckets.buildingPodiumBases, 0xa7a49a, { roughness: 0.74, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "建筑坡屋顶片", buckets.buildingPitchedRoofPlanes, 0x9f6645, { roughness: 0.86, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "建筑阳台栏杆", buckets.buildingBalconyRails, 0xd8d1bd, { roughness: 0.58, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "建筑服务院落", buckets.buildingServiceYards, 0x6d706c, { roughness: 0.88, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "建筑到发门廊", buckets.buildingServiceDropoffs, 0xd7d0b7, { roughness: 0.7, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "建筑冷却机组", buckets.buildingCoolingPlants, 0x91a8ad, { roughness: 0.5, metalness: 0.14 });
-    addInstancedBox(this.infrastructureGroup, "建筑机电屏障", buckets.buildingMechanicalScreens, 0x87949a, { roughness: 0.52, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "建筑服务竖井", buckets.buildingFacadeServiceSlots, 0x4f6268, { roughness: 0.48, metalness: 0.16 });
-    addInstancedBox(this.infrastructureGroup, "设施光伏支架", buckets.solarSupports, 0x6f7b73, { roughness: 0.66, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "设施冷却排架", buckets.coolingRacks, 0x7f959d, { roughness: 0.54, metalness: 0.1 });
-    addInstancedBox(this.infrastructureGroup, "设施温室屋脊", buckets.greenhouseRidges, 0xc7f1e4, { roughness: 0.28, metalness: 0.02, transparent: true, opacity: 0.76 });
-    addInstancedBox(this.infrastructureGroup, "设施市集遮棚", buckets.marketAwnings, 0xd77b4f, { roughness: 0.58, metalness: 0.03 });
-    addInstancedBox(this.infrastructureGroup, "体育场草坪核心", buckets.stadiumFields, 0x4f9b5a, { roughness: 0.88, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "农田作物行", buckets.farmRows, 0xa6a758, { roughness: 0.96, transparent: true, opacity: 0.88 });
-    addInstancedBox(this.infrastructureGroup, "梯田挡墙", buckets.terraceWalls, 0x8b7a60, { roughness: 0.92, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "采石台阶", buckets.quarryBenches, 0x9a7c58, { roughness: 0.96 });
-    addInstancedBox(this.infrastructureGroup, "变电站构架", buckets.substationFrames, 0xa6aaa7, { roughness: 0.48, metalness: 0.22 });
-    addInstancedBox(this.infrastructureGroup, "医院停机坪", buckets.hospitalHelipads, 0xf1f3ee, { roughness: 0.5, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "学校场院", buckets.schoolYards, 0x5f9d67, { roughness: 0.86, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "应急车道铺面", buckets.emergencyBays, 0xc85f52, { roughness: 0.74, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "安保前场", buckets.securityForecourts, 0x6e8494, { roughness: 0.7, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "酒店裙房", buckets.hotelPodiums, 0xb99367, { roughness: 0.68, metalness: 0.03 });
-    addInstancedBox(this.infrastructureGroup, "办公机电平台", buckets.officeMechanicalDecks, 0x83939a, { roughness: 0.56, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "诊所救护车位", buckets.clinicAmbulanceBays, 0x7fb4ac, { roughness: 0.68, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "图书馆阅览庭院", buckets.libraryCourtyards, 0x6f9c72, { roughness: 0.86, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "社区广场", buckets.communityPlazas, 0xb99667, { roughness: 0.78, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "公交港湾", buckets.busBays, 0xd7d1b5, { roughness: 0.7, metalness: 0.02 });
-    addInstancedCylinder(this.infrastructureGroup, "高架水塔储罐", buckets.waterTowerTanks, 0xb8c8cc, { radiusSegments: 16, roughness: 0.56, metalness: 0.1 });
-    addInstancedBox(this.infrastructureGroup, "水塔支腿", buckets.waterTowerLegs, 0x8c989c, { roughness: 0.58, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "天文台穹顶", buckets.observatoryDomes, 0xc8d3d2, { geometryFactory: (variant) => createAssetGeometry("observatory-dome", budgetPlan.quality, variant), roughness: 0.42, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "天文台望远镜座", buckets.observatoryTelescopeMounts, 0xe1e6e3, { roughness: 0.46, metalness: 0.18 });
-    addInstancedBox(this.infrastructureGroup, "缆车塔架", buckets.cableCarTowers, 0x8f9284, { roughness: 0.56, metalness: 0.16 });
-    addInstancedBox(this.infrastructureGroup, "缆车索道", buckets.cableCarCables, 0x2f3434, { roughness: 0.36, metalness: 0.42 });
-    addInstancedBox(this.infrastructureGroup, "缆车站台", buckets.cableCarPlatforms, 0xb8b7a4, { roughness: 0.66, metalness: 0.06 });
-    addInstancedBox(this.infrastructureGroup, "排涝泵站进水闸", buckets.floodPumpIntakes, 0x7897a0, { roughness: 0.52, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "排涝泵站出水渠", buckets.floodPumpOutfalls, 0x4f9bb2, { roughness: 0.44, metalness: 0.04, transparent: true, opacity: 0.84 });
-    addInstancedCylinder(this.infrastructureGroup, "海水淡化处理罐", buckets.desalinationTanks, 0x9db8bd, { radiusSegments: 18, roughness: 0.56, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "海水淡化取水廊", buckets.desalinationIntakeGalleries, 0x5ba7bb, { roughness: 0.42, metalness: 0.04, transparent: true, opacity: 0.82 });
-    addInstancedBox(this.infrastructureGroup, "游客中心广场", buckets.visitorCenterPlazas, 0xc4ad78, { roughness: 0.78, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "景观点平台", buckets.scenicOverlookDecks, 0xb8aa82, { roughness: 0.7, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "景观点栏杆", buckets.scenicOverlookRails, 0xd6d1b5, { roughness: 0.5, metalness: 0.12 });
-    addInstancedBox(this.infrastructureGroup, "步道入口服务亭", buckets.trailheadKiosks, 0xa9976c, { roughness: 0.72, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "步道入口路径带", buckets.trailheadTrailStrips, 0x7a6b4d, { roughness: 0.96, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "护林站瞭望塔", buckets.rangerWatchTowers, 0x7d8f5f, { roughness: 0.64, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "护林站场院", buckets.rangerYards, 0x789a68, { roughness: 0.9, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "水文测尺板", buckets.gaugingStaffPlates, 0x5ba7bb, { roughness: 0.44, metalness: 0.04, transparent: true, opacity: 0.84 });
-    addInstancedCylinder(this.infrastructureGroup, "水文传感器桅杆", buckets.gaugingSensorMasts, 0xcbd7d7, { radiusSegments: 6, roughness: 0.46, metalness: 0.16 });
-    addInstancedBox(this.infrastructureGroup, "生态设施联动线", buckets.ecosystemNetworkLinks, 0x7bc6d8, {
-      roughness: 0.42,
-      metalness: 0.08,
-      transparent: true,
-      opacity: 0.76,
-      emissiveIntensity: 0.48
-    });
-    addInstancedTorus(this.infrastructureGroup, "生态设施角色光环", buckets.ecosystemRoleHalos, 0x80d18a);
-    addInstancedCylinder(this.infrastructureGroup, "生态设施角色节点", buckets.ecosystemRoleNodes, 0x80d18a, {
-      radiusSegments: 10,
-      roughness: 0.42,
-      metalness: 0.08,
-      emissiveIntensity: 0.62
-    });
-    addInstancedBox(this.infrastructureGroup, "设施服务标识", buckets.serviceSignage, 0xf0cf82, { roughness: 0.45, metalness: 0.06, emissiveIntensity: 0.34 });
-    addInstancedBox(this.infrastructureGroup, "铁路枕木", buckets.railSleepers, 0x7a5f45, { roughness: 0.86, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "桥梁防护栏", buckets.bridgeGuardRails, 0x9aa2a0, { roughness: 0.62, metalness: 0.08 });
-    addInstancedBox(this.infrastructureGroup, "溢洪道闸门", buckets.damSpillwayGates, 0xc7d0cf, { roughness: 0.5, metalness: 0.16 });
-    addInstancedBox(this.infrastructureGroup, "跑道入口标志条", buckets.airportThresholdMarks, 0xefead6, { roughness: 0.62, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "港口码头作业面", buckets.portQuayAprons, 0x6e7470, { roughness: 0.78, metalness: 0.04 });
-    addInstancedBox(this.infrastructureGroup, "港口起重机塔身", buckets.portCraneMasts, 0xd4a64e, { roughness: 0.5, metalness: 0.18 });
-    addInstancedBox(this.infrastructureGroup, "港口起重机臂架", buckets.portCraneBooms, 0xd4a64e, { roughness: 0.46, metalness: 0.2 });
-    addInstancedBox(this.infrastructureGroup, "适应性防洪台基", buckets.adaptiveFoundationPlinths, 0xa99d86, { roughness: 0.82, metalness: 0.02 });
-    addInstancedBox(this.infrastructureGroup, "适应性边坡挡墙", buckets.adaptiveSlopeRetainingWalls, 0x8b7a65, { roughness: 0.9, metalness: 0.01 });
-    addInstancedBox(this.infrastructureGroup, "适应性排水浅沟", buckets.adaptiveDrainageSwales, 0x5f9fb0, { roughness: 0.58, metalness: 0.02, transparent: true, opacity: 0.78 });
-    addInstancedBox(this.infrastructureGroup, "适应性防风屏", buckets.adaptiveWindbreakScreens, 0x9eb2ae, { roughness: 0.54, metalness: 0.1, transparent: true, opacity: 0.82 });
-    addInstancedBox(this.infrastructureGroup, "适应性防火隔离带", buckets.adaptiveFirebreakStrips, 0xb9a772, { roughness: 0.94, metalness: 0.01 });
-    addBlockMicrozoneInstancedLayers(this.infrastructureGroup, buckets);
-    const facilityDetailPlan = buildFacilityDetailPlan(buckets);
-    const adaptationDetailPlan = buildAdaptationDetailPlan(buckets);
-    const buildingDivisor = Math.max(1, buildingInstanceCount);
-    this.infrastructure3DStats = {
-      buildingInstanceCount,
-      damageOverlayCount: buckets.buildingDamageOverlays.length,
-      foundationRiskSkirtCount: buckets.foundationRiskSkirts.length,
-      recoveryBeaconCount: buckets.recoveryBeacons.length,
-      meanCurrentDamage: roundDiagnostic(damageSum / buildingDivisor),
-      meanRecoveryPressure: roundDiagnostic(recoveryPressureSum / buildingDivisor),
-      meanFoundationRisk: roundDiagnostic(foundationRiskSum / buildingDivisor),
-      diagnosticLayerBudget: budgetPlan.maxBuildingDiagnosticInstances,
-      skippedDiagnosticInstanceCount,
-      facadeDetailPlan: {
-        mode: "typed-instanced-building-facades",
-        maxDetailInstances: maxFacadeDetailInstances,
-        usedDetailInstances: facadeDetailInstanceCount,
-        skippedDetailInstanceCount: skippedFacadeDetailInstanceCount,
-        windowGridCount: buckets.windowGrids.length,
-        facadeBandCount: buckets.facadeBands.length,
-        facadeVerticalCount: buckets.facadeVerticals.length,
-        balconyCount: buckets.balconies.length,
-        entranceCanopyCount: buckets.entrances.length,
-        roofEquipmentCount: buckets.roofEquipment.length,
-        roofGardenCount: buckets.roofGardens.length,
-        materialFamilyCounts: facadeMaterialFamilyCounts,
-        typeDetailCounts: facadeTypeDetailCounts,
-        instancedDetailDrawCalls: [
-          buckets.facadeBands,
-          buckets.facadeVerticals,
-          buckets.windowGrids,
-          buckets.balconies,
-          buckets.entrances,
-          buckets.roofEquipment,
-          buckets.roofGardens,
-          buckets.antennas
-        ].filter((bucket) => bucket.length > 0).length
-      },
-      buildingRealityDetailPlan: buildBuildingRealityDetailPlan(buckets, {
-        maxDetailInstances: maxFacadeDetailInstances,
-        skippedDetailInstanceCount: skippedBuildingRealityDetailInstanceCount,
-        componentFamilyCounts: buildingRealityFamilyCounts,
-        typeComponentCounts: buildingRealityTypeComponentCounts
-      }),
-      buildingMaterialColorPlan: {
-        mode: "typed-building-material-color-plan",
-        usedMaterialSamples: buildingMaterialSampleCount,
-        materialFamilyCounts: buildingMaterialFamilyCounts,
-        typeMaterialCounts: buildingMaterialTypeCounts,
-        darkColorViolationCount: darkBuildingMaterialViolationCount,
-        meanRelativeLuminance: roundDiagnostic(buildingMaterialLuminanceSum / Math.max(1, buildingMaterialSampleCount)),
-        sampleColors: buildingMaterialSamples,
-        blackBlockSafetyRule: "minimum-channel>=62-and-mean-perceived-luminance>=0.22"
-      },
-      facilityDetailPlan,
-      adaptationDetailPlan,
-      ecosystemDiagnosticPlan: buildInfrastructureEcosystem3DDiagnosticPlan(ecosystemRoleCounts, ecosystemTypeCounts, ecosystemCellCount, ecosystemVisualPlan),
-      blockMicrozoneDetailPlan,
-      layerNames: this.infrastructureGroup.children.map((child) => child.name)
-    };
-    if (typeof globalThis !== "undefined") globalThis.__geoLabInfrastructure3DStats = this.infrastructure3DStats;
   }
 
   buildHazards3D() {
+    // Analytical layers and the terrain material read the same time slice.
+    // No independent world-space tiles, arrows or floating risk columns.
     disposeObjectTree(this.hazardGroup);
-    if (!this.shouldShowHazards3D()) {
-      this.hazard3DStats = {
-        enabled: false,
-        samplingStep: 0,
-        budgetMode: "on-demand",
-        maxInstanceBudget: 0,
-        usedInstanceCount: 0,
-        layerNames: []
-      };
-      if (typeof globalThis !== "undefined") globalThis.__geoLabHazard3DStats = this.hazard3DStats;
-      return;
-    }
-    const model = this.model;
-    const hazards = model?.hazards;
-    if (!hazards?.currentHazardIndex) {
-      this.hazard3DStats = {
-        samplingStep: 0,
-        budgetMode: "none",
-        maxInstanceBudget: 0,
-        usedInstanceCount: 0,
-        layerNames: []
-      };
-      if (typeof globalThis !== "undefined") globalThis.__geoLabHazard3DStats = this.hazard3DStats;
-      return;
-    }
-    const cell = model.cellSizeKm || modelSizeKm(model) / Math.max(1, model.n - 1);
-    const budgetPlan = this.activeDetailBudgetPlan || detailBudgetPlan(model);
-    const step = budgetPlan.hazardStep;
-    const seed = Number(this.params.seed) || 0;
-    const buckets = {
-      floodSheets: [],
-      droughtPatches: [],
-      fireColumns: [],
-      landslideScars: [],
-      floodFlowArrows: [],
-      wildfireWindFronts: [],
-      landslideRunoutVectors: []
-    };
-    let budget = budgetPlan.maxHazardInstances;
-    const initialBudget = budget;
-    for (let y = 0; y < model.n && budget > 0; y += step) {
-      for (let x = 0; x < model.n && budget > 0; x += step) {
-        const i = y * model.n + x;
-        if (model.height[i] <= Number(this.params.seaLevel)) continue;
-        const base = this.indexToWorld(i, 0.037);
-        const flood = hazards.currentFloodHazard?.[i] ?? 0;
-        const drought = hazards.currentDroughtStress?.[i] ?? 0;
-        const fire = hazards.currentWildfireRisk?.[i] ?? 0;
-        const slide = hazards.currentLandslideRisk?.[i] ?? 0;
-        const angle = infrastructureAngle(model, i, x, y, "hazard", seed);
-        const size = cell * step * 0.92;
-        if (flood > 0.45) {
-          buckets.floodSheets.push({
-            x: base.x,
-            // Convert dimensional depth from metres to the terrain's kilometre world units.
-            y: base.y + 0.018 + Math.min(0.18, ((hazards.dimensional?.floodDepthM?.[i] ?? 0) / 1000) * Number(this.params.verticalScale || 1)),
-            z: base.z,
-            sx: size,
-            sy: 0.012,
-            sz: size,
-            ry: angle,
-            color: hazardColor(0x4ba9d1, 0xd8f5ff, flood)
-          });
-          if (flood > 0.58) {
-            pushHazardVectorGlyph(
-              buckets.floodFlowArrows,
-              base,
-              hazardProcessAngle(model, i, x, y, "flood", seed),
-              size,
-              flood,
-              hazardColor(0x8bd6ef, 0xe2fbff, flood),
-              0.04
-            );
-          }
-          budget -= 1;
-        }
-        if (drought > 0.62) {
-          buckets.droughtPatches.push({
-            x: base.x,
-            y: base.y + 0.01,
-            z: base.z,
-            sx: size * 0.82,
-            sy: 0.01,
-            sz: size * 0.82,
-            ry: angle,
-            color: hazardColor(0xb78345, 0xe0b65f, drought)
-          });
-          budget -= 1;
-        }
-        if (fire > 0.58 && hash01(x, y, seed + 1729) < fire) {
-          const height = 0.07 + fire * 0.34;
-          buckets.fireColumns.push({
-            x: base.x + (hash01(x, y, seed + 19) - 0.5) * size * 0.28,
-            y: base.y + height / 2,
-            z: base.z + (hash01(y, x, seed + 23) - 0.5) * size * 0.28,
-            sx: Math.max(0.018, size * 0.035),
-            sy: height,
-            sz: Math.max(0.018, size * 0.035),
-            ry: angle,
-            color: hazardColor(0xd7633f, 0xffc15b, fire)
-          });
-          pushHazardVectorGlyph(
-            buckets.wildfireWindFronts,
-            base,
-            hazardProcessAngle(model, i, x, y, "wildfire", seed),
-            size,
-            fire,
-            hazardColor(0xe36a34, 0xffd15e, fire),
-            0.05
-          );
-          budget -= 1;
-        }
-        if (slide > 0.55) {
-          buckets.landslideScars.push({
-            x: base.x,
-            y: base.y + 0.016,
-            z: base.z,
-            sx: size * (0.42 + slide * 0.34),
-            sy: 0.012,
-            sz: Math.max(0.035, size * 0.13),
-            ry: angle,
-            color: hazardColor(0x7b6a4e, 0xc29a62, slide)
-          });
-          pushHazardVectorGlyph(
-            buckets.landslideRunoutVectors,
-            base,
-            hazardProcessAngle(model, i, x, y, "landslide", seed),
-            size,
-            slide,
-            hazardColor(0x8d7657, 0xd1a56a, slide),
-            0.045
-          );
-          budget -= 1;
-        }
-      }
-    }
-    addInstancedBox(this.hazardGroup, "洪水淹没片", buckets.floodSheets, 0x4ba9d1, { roughness: 0.32, metalness: 0.02, transparent: true, opacity: 0.58 });
-    addInstancedBox(this.hazardGroup, "干旱胁迫斑", buckets.droughtPatches, 0xb78345, { roughness: 0.94, transparent: true, opacity: 0.46 });
-    addInstancedCylinder(this.hazardGroup, "野火风险柱", buckets.fireColumns, 0xd7633f, { radiusSegments: 7, roughness: 0.68, transparent: true, opacity: 0.72 });
-    addInstancedBox(this.hazardGroup, "滑坡疤痕带", buckets.landslideScars, 0x7b6a4e, { roughness: 0.98, transparent: true, opacity: 0.62 });
-    addInstancedBox(this.hazardGroup, "洪水流向箭头", buckets.floodFlowArrows, 0x8bd6ef, { roughness: 0.42, metalness: 0.02, transparent: true, opacity: 0.82, emissiveIntensity: 0.36 });
-    addInstancedBox(this.hazardGroup, "野火风向锋线", buckets.wildfireWindFronts, 0xe36a34, { roughness: 0.62, transparent: true, opacity: 0.84, emissiveIntensity: 0.42 });
-    addInstancedBox(this.hazardGroup, "滑坡滑移方向", buckets.landslideRunoutVectors, 0x8d7657, { roughness: 0.88, transparent: true, opacity: 0.78, emissiveIntensity: 0.3 });
-    this.hazard3DStats = {
-      samplingStep: step,
-      budgetMode: budgetPlan.mode,
-      maxInstanceBudget: initialBudget,
-      usedInstanceCount: initialBudget - budget,
-      floodSheetCount: buckets.floodSheets.length,
-      droughtPatchCount: buckets.droughtPatches.length,
-      fireColumnCount: buckets.fireColumns.length,
-      landslideScarCount: buckets.landslideScars.length,
-      floodFlowArrowCount: buckets.floodFlowArrows.length,
-      wildfireWindFrontCount: buckets.wildfireWindFronts.length,
-      landslideRunoutVectorCount: buckets.landslideRunoutVectors.length,
-      eventDynamics: hazards.summary?.eventDynamics || null,
-      layerNames: this.hazardGroup.children.map((child) => child.name)
-    };
-    if (typeof globalThis !== "undefined") globalThis.__geoLabHazard3DStats = this.hazard3DStats;
+    this.hazard3DStats={enabled:this.shouldShowHazards3D(),usedInstanceCount:0,
+      budgetMode:"terrain-surface",layerNames:[],eventDynamics:this.model?.hazards?.summary?.eventDynamics||null};
+    globalThis.__geoLabHazard3DStats=this.hazard3DStats;
   }
 
   buildWindArrows() {
@@ -7446,337 +6609,27 @@ function wildlifeAgentRenderState(model, params, agent, species, visualScale) {
   };
 }
 
-function wildlifePartPlan(species) {
-  if(ORGANISM_KINDS.includes(species.geometryClass))return [{
-    id:"organism", offset:[0,0,0], scale:species.shape ?? [1,1,1],
-    variant: wildlifeOrganismVariant(species),
-    colorHex:species.scientificName ? species.colorHex : 0xffffff
-  }];
-  const p = (id, labelZh, geometry, offset, scale, options = {}) => ({ id, labelZh, geometry, offset, scale, ...options });
-  const body = species.geometryClass;
-  if (body === "ungulate") {
-    const crownDetails = species.id === "red_deer"
-      ? [
-          p("left-antler", "左主角", "cone", [0.63, 1.72, 0.2], [0.085, 0.72, 0.085], { rz: -0.12, colorHex: 0xb7a080 }),
-          p("right-antler", "右主角", "cone", [0.63, 1.72, -0.2], [0.085, 0.72, 0.085], { rz: -0.12, colorHex: 0xb7a080 }),
-          p("antler-tines", "角枝", "cone", [0.75, 1.88, 0], [0.11, 0.42, 0.34], { rz: -0.7, colorHex: 0xc4ad89 })
-        ]
-      : [
-          p("left-horn", "左弯角", "cone", [0.6, 1.58, 0.2], [0.13, 0.58, 0.13], { rz: 0.46, colorHex: 0x887e6d }),
-          p("right-horn", "右弯角", "cone", [0.6, 1.58, -0.2], [0.13, 0.58, 0.13], { rz: 0.46, colorHex: 0x887e6d })
-        ];
-    return [
-      p("body", "躯干", "box", [0, 0.78, 0], [1.45, 0.68, 0.58], { lighten: 0.04 }),
-      p("neck", "颈部", "box", [0.5, 1.08, 0], [0.28, 0.64, 0.28], { rz: -0.25 }),
-      p("head", "头部", "box", [0.76, 1.24, 0], [0.48, 0.34, 0.34], { lighten: 0.08 }),
-      p("muzzle", "吻部", "sphere", [1.02, 1.18, 0], [0.34, 0.2, 0.24], { lighten: 0.14 }),
-      p("left-eye", "左眼", "sphere", [0.92, 1.32, 0.17], [0.07, 0.07, 0.045], { colorHex: 0x151819 }),
-      p("right-eye", "右眼", "sphere", [0.92, 1.32, -0.17], [0.07, 0.07, 0.045], { colorHex: 0x151819 }),
-      p("left-ear", "左耳", "cone", [0.75, 1.5, 0.2], [0.12, 0.34, 0.12], { rz: -0.12, lighten: 0.12 }),
-      p("right-ear", "右耳", "cone", [0.75, 1.5, -0.2], [0.12, 0.34, 0.12], { rz: -0.12, lighten: 0.12 }),
-      p("front-legs", "前腿", "box", [0.42, 0.32, 0], [0.18, 0.72, 0.46], { gait: 1 }),
-      p("rear-legs", "后腿", "box", [-0.42, 0.32, 0], [0.18, 0.72, 0.46], { gait: -1 }),
-      p("tail", "尾部", "cone", [-0.78, 0.86, 0], [0.18, 0.5, 0.18], { rz: Math.PI * 0.55 }),
-      ...crownDetails
-    ];
-  }
-  if (body === "bovine") {
-    return [
-      p("body", "厚重躯干", "sphere", [-0.08, 0.78, 0], [1.55, 0.86, 0.76]),
-      p("shoulder", "肩峰", "sphere", [0.34, 1.02, 0], [0.68, 0.58, 0.62], { lighten: 0.04 }),
-      p("neck", "粗颈", "cylinder", [0.52, 1.04, 0], [0.42, 0.66, 0.4], { rz: -0.28 }),
-      p("head", "头部", "sphere", [0.78, 1.2, 0], [0.56, 0.46, 0.46], { lighten: 0.08 }),
-      p("muzzle", "宽吻", "sphere", [1.08, 1.08, 0], [0.38, 0.24, 0.32], { lighten: 0.16 }),
-      p("left-horn", "左角", "cone", [0.72, 1.52, 0.24], [0.15, 0.56, 0.15], { rz: 0.58, colorHex: 0xd3c6a6 }),
-      p("right-horn", "右角", "cone", [0.72, 1.52, -0.24], [0.15, 0.56, 0.15], { rz: 0.58, colorHex: 0xd3c6a6 }),
-      p("left-ear", "左耳", "cone", [0.7, 1.42, 0.3], [0.13, 0.3, 0.13], { rz: -0.18, lighten: 0.12 }),
-      p("right-ear", "右耳", "cone", [0.7, 1.42, -0.3], [0.13, 0.3, 0.13], { rz: -0.18, lighten: 0.12 }),
-      p("left-eye", "左眼", "sphere", [0.92, 1.28, 0.2], [0.07, 0.07, 0.045], { colorHex: 0x141817 }),
-      p("right-eye", "右眼", "sphere", [0.92, 1.28, -0.2], [0.07, 0.07, 0.045], { colorHex: 0x141817 }),
-      p("front-legs", "前肢", "box", [0.42, 0.32, 0], [0.24, 0.74, 0.52], { gait: 1 }),
-      p("rear-legs", "后肢", "box", [-0.46, 0.32, 0], [0.26, 0.74, 0.54], { gait: -1 }),
-      p("tail", "尾部", "cone", [-0.86, 0.84, 0], [0.2, 0.62, 0.2], { rz: Math.PI * 0.58 })
-    ];
-  }
-  if (body === "feline") {
-    const mane = species.id === "african_lion"
-      ? [p("mane", "鬃毛", "sphere", [0.52, 1.02, 0], [0.74, 0.72, 0.64], { colorHex: 0x8b6036 })]
-      : [];
-    return [
-      p("body", "流线躯干", "sphere", [-0.12, 0.66, 0], [1.5, 0.62, 0.54]),
-      p("chest", "胸肩", "sphere", [0.4, 0.78, 0], [0.58, 0.66, 0.52], { lighten: 0.04 }),
-      ...mane,
-      p("neck", "颈部", "cylinder", [0.5, 0.92, 0], [0.3, 0.5, 0.3], { rz: -0.24 }),
-      p("head", "头部", "sphere", [0.76, 1.04, 0], [0.5, 0.42, 0.4], { lighten: 0.08 }),
-      p("muzzle", "吻垫", "sphere", [1.02, 0.96, 0], [0.3, 0.2, 0.26], { lighten: 0.18 }),
-      p("left-ear", "左耳", "cone", [0.7, 1.36, 0.18], [0.15, 0.38, 0.15], { lighten: 0.12 }),
-      p("right-ear", "右耳", "cone", [0.7, 1.36, -0.18], [0.15, 0.38, 0.15], { lighten: 0.12 }),
-      p("left-eye", "左眼", "sphere", [0.91, 1.09, 0.16], [0.075, 0.065, 0.045], { colorHex: 0x171b17 }),
-      p("right-eye", "右眼", "sphere", [0.91, 1.09, -0.16], [0.075, 0.065, 0.045], { colorHex: 0x171b17 }),
-      p("front-legs", "前肢", "box", [0.38, 0.25, 0], [0.2, 0.68, 0.42], { gait: 1 }),
-      p("rear-legs", "后肢", "box", [-0.42, 0.25, 0], [0.26, 0.68, 0.46], { gait: -1 }),
-      p("tail", "长尾", "cone", [-0.86, 0.66, 0], [0.24, 1.05, 0.22], { rz: Math.PI * 0.56 })
-    ];
-  }
-  if (body === "elephant") {
-    return [
-      p("body", "巨型躯干", "sphere", [-0.12, 0.9, 0], [1.62, 1.02, 0.92]),
-      p("shoulder", "肩背", "sphere", [0.32, 1.08, 0], [0.8, 0.78, 0.76], { lighten: 0.03 }),
-      p("head", "头部", "sphere", [0.78, 1.04, 0], [0.72, 0.68, 0.7], { lighten: 0.06 }),
-      p("left-ear", "左扇耳", "cone", [0.58, 1.1, 0.5], [0.48, 0.72, 0.18], { rz: -0.1, lighten: 0.08 }),
-      p("right-ear", "右扇耳", "cone", [0.58, 1.1, -0.5], [0.48, 0.72, 0.18], { rz: -0.1, lighten: 0.08 }),
-      p("trunk", "象鼻", "cylinder", [1.12, 0.66, 0], [0.28, 1.15, 0.28], { rz: -0.18, lighten: 0.05 }),
-      p("left-tusk", "左象牙", "cone", [1.18, 0.72, 0.27], [0.12, 0.72, 0.12], { rz: -Math.PI / 2.7, colorHex: 0xe6dfc9 }),
-      p("right-tusk", "右象牙", "cone", [1.18, 0.72, -0.27], [0.12, 0.72, 0.12], { rz: -Math.PI / 2.7, colorHex: 0xe6dfc9 }),
-      p("left-eye", "左眼", "sphere", [0.98, 1.15, 0.3], [0.07, 0.07, 0.045], { colorHex: 0x17191a }),
-      p("right-eye", "右眼", "sphere", [0.98, 1.15, -0.3], [0.07, 0.07, 0.045], { colorHex: 0x17191a }),
-      p("front-legs", "前柱足", "box", [0.42, 0.32, 0], [0.34, 0.84, 0.62], { gait: 1 }),
-      p("rear-legs", "后柱足", "box", [-0.48, 0.32, 0], [0.36, 0.84, 0.64], { gait: -1 }),
-      p("tail", "细尾", "cone", [-0.94, 0.86, 0], [0.14, 0.72, 0.14], { rz: Math.PI * 0.58 })
-    ];
-  }
-  if (body === "giraffe") {
-    return [
-      p("body", "高肩躯干", "sphere", [-0.18, 0.86, 0], [1.42, 0.7, 0.62]),
-      p("neck", "长颈", "cylinder", [0.46, 1.58, 0], [0.3, 1.75, 0.3], { rz: -0.13 }),
-      p("head", "头部", "sphere", [0.68, 2.34, 0], [0.56, 0.36, 0.34], { lighten: 0.08 }),
-      p("muzzle", "吻部", "sphere", [1.0, 2.28, 0], [0.34, 0.2, 0.26], { lighten: 0.16 }),
-      p("left-horn", "左角突", "cone", [0.58, 2.68, 0.17], [0.1, 0.34, 0.1], { colorHex: 0x6c4f34 }),
-      p("right-horn", "右角突", "cone", [0.58, 2.68, -0.17], [0.1, 0.34, 0.1], { colorHex: 0x6c4f34 }),
-      p("left-ear", "左耳", "cone", [0.58, 2.58, 0.28], [0.14, 0.34, 0.14], { rz: -0.2, lighten: 0.1 }),
-      p("right-ear", "右耳", "cone", [0.58, 2.58, -0.28], [0.14, 0.34, 0.14], { rz: -0.2, lighten: 0.1 }),
-      p("left-eye", "左眼", "sphere", [0.84, 2.39, 0.16], [0.07, 0.07, 0.045], { colorHex: 0x151716 }),
-      p("right-eye", "右眼", "sphere", [0.84, 2.39, -0.16], [0.07, 0.07, 0.045], { colorHex: 0x151716 }),
-      p("front-legs", "前肢", "box", [0.38, 0.28, 0], [0.18, 0.94, 0.44], { gait: 1 }),
-      p("rear-legs", "后肢", "box", [-0.46, 0.28, 0], [0.2, 0.94, 0.46], { gait: -1 }),
-      p("tail", "尾部", "cone", [-0.84, 0.86, 0], [0.18, 0.72, 0.18], { rz: Math.PI * 0.58 })
-    ];
-  }
-  if (body === "marsupial") {
-    return [
-      p("body", "直立躯干", "sphere", [-0.18, 0.78, 0], [0.88, 1.18, 0.72]),
-      p("chest", "胸腹", "sphere", [0.08, 1.02, 0], [0.62, 0.78, 0.56], { lighten: 0.1 }),
-      p("head", "头部", "sphere", [0.36, 1.55, 0], [0.48, 0.46, 0.42], { lighten: 0.08 }),
-      p("muzzle", "吻部", "sphere", [0.68, 1.5, 0], [0.32, 0.2, 0.24], { lighten: 0.16 }),
-      p("left-ear", "左长耳", "cone", [0.32, 1.98, 0.18], [0.14, 0.64, 0.14], { lighten: 0.12 }),
-      p("right-ear", "右长耳", "cone", [0.32, 1.98, -0.18], [0.14, 0.64, 0.14], { lighten: 0.12 }),
-      p("left-eye", "左眼", "sphere", [0.52, 1.64, 0.15], [0.07, 0.07, 0.045], { colorHex: 0x141716 }),
-      p("right-eye", "右眼", "sphere", [0.52, 1.64, -0.15], [0.07, 0.07, 0.045], { colorHex: 0x141716 }),
-      p("forearms", "短前肢", "box", [0.22, 0.92, 0], [0.2, 0.44, 0.38], { gait: -0.4 }),
-      p("rear-legs", "强壮后肢", "box", [-0.2, 0.28, 0], [0.46, 0.76, 0.62], { gait: 1 }),
-      p("tail", "平衡长尾", "cone", [-0.82, 0.54, 0], [0.26, 1.28, 0.24], { rz: Math.PI * 0.58 })
-    ];
-  }
-  if (body === "penguin") {
-    return [
-      p("body", "纺锤躯干", "sphere", [0, 0.7, 0], [0.78, 1.18, 0.72]),
-      p("belly", "腹部", "sphere", [0.22, 0.68, 0], [0.58, 0.9, 0.54], { colorHex: 0xe6e3da }),
-      p("head", "头部", "sphere", [0.12, 1.3, 0], [0.52, 0.5, 0.48], { colorHex: 0x252a2a }),
-      p("beak", "喙", "cone", [0.48, 1.26, 0], [0.13, 0.38, 0.13], { rz: -Math.PI / 2, colorHex: 0xd6a14f }),
-      p("left-eye", "左眼", "sphere", [0.3, 1.4, 0.17], [0.065, 0.065, 0.04], { colorHex: 0x101313 }),
-      p("right-eye", "右眼", "sphere", [0.3, 1.4, -0.17], [0.065, 0.065, 0.04], { colorHex: 0x101313 }),
-      p("left-wing", "左鳍翼", "box", [-0.04, 0.76, 0.48], [0.62, 0.09, 0.8], { flap: 0.35, colorHex: 0x303637 }),
-      p("right-wing", "右鳍翼", "box", [-0.04, 0.76, -0.48], [0.62, 0.09, 0.8], { flap: -0.35, colorHex: 0x303637 }),
-      p("feet", "蹼足", "box", [0.08, 0.04, 0], [0.52, 0.18, 0.58], { colorHex: 0xc79a52 })
-    ];
-  }
-  if (body === "boar") {
-    return [
-      p("body", "躯干", "sphere", [-0.08, 0.68, 0], [1.48, 0.82, 0.72]),
-      p("head", "头部", "sphere", [0.67, 0.72, 0], [0.62, 0.58, 0.56], { lighten: 0.05 }),
-      p("snout", "吻部", "cone", [1.02, 0.66, 0], [0.28, 0.46, 0.28], { rz: -Math.PI / 2, lighten: 0.1 }),
-      p("left-eye", "左眼", "sphere", [0.9, 0.82, 0.21], [0.07, 0.07, 0.045], { colorHex: 0x141616 }),
-      p("right-eye", "右眼", "sphere", [0.9, 0.82, -0.21], [0.07, 0.07, 0.045], { colorHex: 0x141616 }),
-      p("left-ear", "左耳", "cone", [0.62, 1.1, 0.22], [0.13, 0.34, 0.13], { rz: -0.18, lighten: 0.12 }),
-      p("right-ear", "右耳", "cone", [0.62, 1.1, -0.22], [0.13, 0.34, 0.13], { rz: -0.18, lighten: 0.12 }),
-      p("left-tusk", "左獠牙", "cone", [1.16, 0.58, 0.2], [0.07, 0.27, 0.07], { rz: -Math.PI / 2, colorHex: 0xe5d9ba }),
-      p("right-tusk", "右獠牙", "cone", [1.16, 0.58, -0.2], [0.07, 0.27, 0.07], { rz: -Math.PI / 2, colorHex: 0xe5d9ba }),
-      p("legs", "短腿", "box", [-0.02, 0.24, 0], [0.62, 0.48, 0.52], { gait: 1 }),
-      p("tail", "短尾", "cone", [-0.9, 0.78, 0], [0.09, 0.3, 0.09], { rz: Math.PI * 0.58 })
-    ];
-  }
-  if (body === "canid") {
-    return [
-      p("body", "躯干", "box", [-0.08, 0.66, 0], [1.35, 0.58, 0.5]),
-      p("chest", "胸颈", "box", [0.45, 0.84, 0], [0.34, 0.7, 0.34], { rz: -0.18, lighten: 0.05 }),
-      p("head", "头部", "box", [0.74, 1.02, 0], [0.48, 0.38, 0.36], { lighten: 0.08 }),
-      p("muzzle", "吻部", "cone", [1.02, 0.93, 0], [0.2, 0.42, 0.2], { rz: -Math.PI / 2, lighten: 0.14 }),
-      p("left-eye", "左眼", "sphere", [0.9, 1.08, 0.16], [0.065, 0.065, 0.04], { colorHex: 0x151817 }),
-      p("right-eye", "右眼", "sphere", [0.9, 1.08, -0.16], [0.065, 0.065, 0.04], { colorHex: 0x151817 }),
-      p("left-ear", "左耳", "cone", [0.7, 1.34, 0.18], [0.13, 0.42, 0.13], { lighten: 0.1 }),
-      p("right-ear", "右耳", "cone", [0.7, 1.34, -0.18], [0.13, 0.42, 0.13], { lighten: 0.1 }),
-      p("legs", "四肢", "box", [0, 0.27, 0], [0.72, 0.62, 0.4], { gait: 1 }),
-      p("tail", "尾部", "cone", [-0.8, 0.72, 0], [0.24, 0.78, 0.24], { rz: Math.PI * 0.62 })
-    ];
-  }
-  if (body === "bear") {
-    return [
-      p("body", "躯干", "sphere", [-0.12, 0.76, 0], [1.5, 0.96, 0.82]),
-      p("shoulder", "肩峰", "sphere", [0.38, 0.96, 0], [0.72, 0.72, 0.66], { lighten: 0.04 }),
-      p("head", "头部", "sphere", [0.78, 0.92, 0], [0.58, 0.54, 0.52], { lighten: 0.08 }),
-      p("muzzle", "吻部", "sphere", [1.05, 0.82, 0], [0.36, 0.28, 0.32], { lighten: 0.16 }),
-      p("left-eye", "左眼", "sphere", [0.96, 1.0, 0.2], [0.07, 0.07, 0.045], { colorHex: 0x151616 }),
-      p("right-eye", "右眼", "sphere", [0.96, 1.0, -0.2], [0.07, 0.07, 0.045], { colorHex: 0x151616 }),
-      p("left-ear", "左圆耳", "sphere", [0.7, 1.25, 0.24], [0.2, 0.2, 0.14], { lighten: 0.12 }),
-      p("right-ear", "右圆耳", "sphere", [0.7, 1.25, -0.24], [0.2, 0.2, 0.14], { lighten: 0.12 }),
-      p("legs", "四肢", "box", [-0.02, 0.27, 0], [0.82, 0.6, 0.62], { gait: 1 })
-    ];
-  }
-  if (body === "semi-aquatic") {
-    return [
-      p("body", "流线躯干", "sphere", [-0.08, 0.48, 0], [1.65, 0.56, 0.5]),
-      p("head", "头部", "sphere", [0.78, 0.58, 0], [0.48, 0.42, 0.4], { lighten: 0.08 }),
-      p("muzzle", "吻部", "sphere", [1.04, 0.52, 0], [0.28, 0.19, 0.24], { lighten: 0.15 }),
-      p("left-eye", "左眼", "sphere", [0.94, 0.66, 0.16], [0.06, 0.06, 0.04], { colorHex: 0x141717 }),
-      p("right-eye", "右眼", "sphere", [0.94, 0.66, -0.16], [0.06, 0.06, 0.04], { colorHex: 0x141717 }),
-      p("left-ear", "左耳", "sphere", [0.72, 0.84, 0.2], [0.13, 0.13, 0.09], { lighten: 0.1 }),
-      p("right-ear", "右耳", "sphere", [0.72, 0.84, -0.2], [0.13, 0.13, 0.09], { lighten: 0.1 }),
-      p("tail", "扁尾", "cone", [-1.0, 0.42, 0], [0.24, 0.92, 0.28], { rz: Math.PI * 0.58 }),
-      p("feet", "蹼足", "box", [0.02, 0.2, 0], [0.72, 0.18, 0.58], { gait: 1 })
-    ];
-  }
-  if (body === "bird") {
-    return [
-      p("body", "躯干", "sphere", [0, 0.62, 0], [0.78, 0.62, 0.56]),
-      p("left-wing", "左翼", "box", [0, 0.66, 0.58], [0.84, 0.08, 0.92], { flap: 1, lighten: 0.05 }),
-      p("right-wing", "右翼", "box", [0, 0.66, -0.58], [0.84, 0.08, 0.92], { flap: -1, lighten: 0.05 }),
-      p("neck", "长颈", "cylinder", [0.46, 1.0, 0], [0.17, 0.92, 0.17], { rz: -0.18, lighten: 0.12 }),
-      p("head", "头部", "sphere", [0.58, 1.42, 0], [0.3, 0.28, 0.28], { lighten: 0.18 }),
-      p("beak", "长喙", "cone", [0.83, 1.4, 0], [0.1, 0.48, 0.1], { rz: -Math.PI / 2, colorHex: 0xd8a54c }),
-      p("left-eye", "左眼", "sphere", [0.7, 1.5, 0.11], [0.055, 0.055, 0.035], { colorHex: 0x111414 }),
-      p("right-eye", "右眼", "sphere", [0.7, 1.5, -0.11], [0.055, 0.055, 0.035], { colorHex: 0x111414 }),
-      p("tail", "尾羽", "cone", [-0.52, 0.63, 0], [0.22, 0.56, 0.26], { rz: Math.PI / 2, lighten: 0.08 }),
-      p("legs", "长腿", "box", [-0.02, 0.02, 0], [0.18, 0.82, 0.38], { gait: 1, lighten: 0.12 })
-    ];
-  }
-  if (body === "raptor") {
-    return [
-      p("body", "躯干", "sphere", [0, 0.64, 0], [0.78, 0.7, 0.58]),
-      p("left-wing", "左翼", "box", [-0.08, 0.7, 0.74], [1.15, 0.07, 1.18], { flap: 1, lighten: 0.03 }),
-      p("right-wing", "右翼", "box", [-0.08, 0.7, -0.74], [1.15, 0.07, 1.18], { flap: -1, lighten: 0.03 }),
-      p("head", "头部", "sphere", [0.52, 0.94, 0], [0.36, 0.34, 0.32], { lighten: 0.16 }),
-      p("beak", "钩喙", "cone", [0.76, 0.91, 0], [0.12, 0.34, 0.12], { rz: -Math.PI / 2, colorHex: 0xd4aa58 }),
-      p("left-eye", "左眼", "sphere", [0.66, 1.03, 0.12], [0.06, 0.06, 0.038], { colorHex: 0x111313 }),
-      p("right-eye", "右眼", "sphere", [0.66, 1.03, -0.12], [0.06, 0.06, 0.038], { colorHex: 0x111313 }),
-      p("left-talon", "左爪", "cone", [0.08, 0.24, 0.2], [0.09, 0.25, 0.09], { colorHex: 0x53483b }),
-      p("right-talon", "右爪", "cone", [0.08, 0.24, -0.2], [0.09, 0.25, 0.09], { colorHex: 0x53483b }),
-      p("tail", "尾羽", "cone", [-0.74, 0.64, 0], [0.28, 0.7, 0.34], { rz: Math.PI / 2, lighten: 0.06 })
-    ];
-  }
-  return [
-    p("body", "躯干", "sphere", [-0.06, 0.48, 0], [1.2, 0.72, 0.62]),
-    p("head", "头部", "sphere", [0.52, 0.64, 0], [0.5, 0.48, 0.46], { lighten: 0.1 }),
-    p("left-eye", "左眼", "sphere", [0.68, 0.74, 0.16], [0.065, 0.065, 0.04], { colorHex: 0x151717 }),
-    p("right-eye", "右眼", "sphere", [0.68, 0.74, -0.16], [0.065, 0.065, 0.04], { colorHex: 0x151717 }),
-    p("left-ear", "左耳", "cone", [0.56, 1.0, 0.16], [0.17, 0.62, 0.17], { lighten: 0.14 }),
-    p("right-ear", "右耳", "cone", [0.56, 1.0, -0.16], [0.17, 0.62, 0.17], { lighten: 0.14 }),
-    p("muzzle", "吻部", "sphere", [0.78, 0.58, 0], [0.28, 0.2, 0.22], { lighten: 0.16 }),
-    p("tail", "短尾", "sphere", [-0.72, 0.55, 0], [0.3, 0.3, 0.3], { lighten: 0.2 }),
-    p("legs", "四肢", "box", [0, 0.17, 0], [0.7, 0.32, 0.46], { gait: 1 })
-  ];
-}
-
-function addWildlifeInstancedBatch(group, batch, renderDetailQuality = "ultra") {
-  if (!batch?.entries?.length) return [];
-  const variantCount = proceduralAssetVariantCount(batch.kind, renderDetailQuality);
-  const partitions = new Map();
-  for (const entry of batch.entries) {
-    const state = entry.state || {};
-    const part = entry.part || {};
-    const variant = part.variant ?? proceduralAssetVariantIndex(batch.kind, {
-      x: Number(state.baseX) + Number(part.offset?.[0] || 0),
-      y: Number(state.baseY) + Number(part.offset?.[1] || 0),
-      z: Number(state.baseZ) + Number(part.offset?.[2] || 0),
-      sx: Number(state.bodySize),
-      color: entry.colorHex
-    }, variantCount);
-    if (!partitions.has(variant)) partitions.set(variant, []);
-    partitions.get(variant).push(entry);
-  }
-  const material = batch.kind.startsWith("wildlife-organism-")?createOrganismMaterial(batch.kind.slice(18)):createProceduralAssetMaterial(batch.kind, 0x9a8d78, {
-    roughness: 0.82,
-    metalness: 0.01,
-    emissive: 0x1b211e,
-    emissiveIntensity: 0.08
-  });
-  const renderSets = [];
-  partitions.forEach((entries, variant) => {
-    if (!entries.length) return;
-    const geometry = sharedGeometry(
-      group,
-      `wildlife:${renderDetailQuality}:${batch.kind}:v${variant}`,
-      () => createAssetGeometry(batch.kind, renderDetailQuality, variant)
-    );
-    const mesh = new THREE.InstancedMesh(geometry, material, entries.length);
-    mesh.name = `动物程序化部件 · ${batch.kind} · V${variant + 1}`;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    mesh.userData.assetVariant = variant;
-    const color = new THREE.Color();
-    const white = new THREE.Color(0xffffff);
-    entries.forEach((entry, index) => {
-      color.setHex(entry.colorHex);
-      if (entry.lighten) color.lerp(white, Math.min(0.32, entry.lighten));
-      mesh.setColorAt(index, color);
-    });
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    writeWildlifeBatchMatrices(mesh, entries, 0, true);
-    group.add(mesh);
-    useLifeModel(mesh,batch.reference,group.userData.sharedGeometryCache,false,()=>{
-      const original=mesh.material;
-      mesh.material=new THREE.MeshStandardMaterial({vertexColors:true,side:THREE.DoubleSide,
-        roughness:.78,clippingPlanes:original.clippingPlanes});
-      mesh.instanceColor=null;
-      if(!group.children.some(m=>m.material===original)) original.dispose();
-      writeWildlifeBatchMatrices(mesh,entries,0,true);
-    });
-    renderSets.push({ mesh, entries, kind: batch.kind, variant });
-  });
-  return renderSets;
-}
-
 function writeWildlifeBatchMatrices(mesh, entries, timeSeconds, refreshBounds = false) {
   if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
   for (let i = 0; i < entries.length; i += 1) {
-    const { state, part } = entries[i];
-    const stride = Math.sin(timeSeconds * state.motionRate + state.phase);
-    const heading = state.heading + Math.sin(timeSeconds * 0.18 + state.phase) * 0.22;
-    const travel = stride * state.travelRadius;
-    const cos = Math.cos(heading);
-    const sin = Math.sin(heading);
-    const offsetX = part.offset[0] * state.bodySize;
-    const offsetZ = part.offset[2] * state.bodySize;
-    const rotatedX = cos * offsetX + sin * offsetZ;
-    const rotatedZ = -sin * offsetX + cos * offsetZ;
-    let x = state.baseX + cos * travel, z = state.baseZ - sin * travel;
-    let y = state.baseY;
-    if (state.flying) {
-      y += Math.sin(timeSeconds * 1.45 + state.phase) * state.bodySize * 0.42;
-    } else if (!state.aquatic) {
-      if (travel) {
-        const ground = sampleTerrainHeight(state.terrain, x, z);
-        if (ground == null) { x = state.baseX; z = state.baseZ; }
-        else y = ground * state.verticalScale / 1000;
-      }
-      if (part.id === "organism") y -= mesh.geometry.boundingBox.min.y * (mesh.userData.lifeId ? 1 : part.scale[1]) * state.bodySize;
+    const {state}=entries[i];
+    const stride=Math.sin(timeSeconds*state.motionRate+state.phase);
+    const heading=state.heading+Math.sin(timeSeconds*.18+state.phase)*.22;
+    const travel=stride*state.travelRadius;
+    let x=state.baseX+Math.cos(heading)*travel, z=state.baseZ-Math.sin(heading)*travel;
+    let y=state.baseY;
+    if(state.flying)y+=Math.sin(timeSeconds*1.45+state.phase)*state.bodySize*.42;
+    else if(!state.aquatic){
+      const ground=sampleTerrainHeight(state.terrain,x,z);
+      if(ground==null){x=state.baseX;z=state.baseZ;}
+      else y=ground*state.verticalScale/1000;
+      y-=mesh.geometry.boundingBox.min.y*state.bodySize;
     }
-    WILDLIFE_MATRIX_DUMMY.position.set(
-      x + rotatedX,
-      y + part.offset[1] * state.bodySize,
-      z + rotatedZ
-    );
-    WILDLIFE_MATRIX_DUMMY.rotation.set(
-      part.gait ? stride * 0.12 * part.gait : 0,
-      heading + (part.ry || 0),
-      (part.rz || 0) + (part.flap ? Math.sin(timeSeconds * 3.2 + state.phase) * 0.58 * part.flap : 0)
-    );
-    if(mesh.userData.lifeId) WILDLIFE_MATRIX_DUMMY.scale.setScalar(state.bodySize);
-    else WILDLIFE_MATRIX_DUMMY.scale.set(
-      part.scale[0] * state.bodySize,
-      part.scale[1] * state.bodySize,
-      part.scale[2] * state.bodySize
-    );
+    WILDLIFE_MATRIX_DUMMY.position.set(x,y,z);
+    WILDLIFE_MATRIX_DUMMY.rotation.set(0,heading,0);
+    WILDLIFE_MATRIX_DUMMY.scale.setScalar(state.bodySize);
     WILDLIFE_MATRIX_DUMMY.updateMatrix();
-    mesh.setMatrixAt(i, WILDLIFE_MATRIX_DUMMY.matrix);
+    mesh.setMatrixAt(i,WILDLIFE_MATRIX_DUMMY.matrix);
   }
   mesh.instanceMatrix.needsUpdate = true;
   if (refreshBounds) {
