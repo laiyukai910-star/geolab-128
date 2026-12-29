@@ -4,6 +4,16 @@ Notable user-visible, model, compatibility, and reliability changes are recorded
 
 ## [Unreleased]
 
+## [0.8.0]
+
+- Ship the Rust service separately from the desktop application. `POST /v1/terrain`
+  accepts rectangular metric grids with missing data and independent axis spacing.
+- Share a Horn gradient kernel across the simulation, interactive WASM and terrain API.
+  Correct east/west downhill bearings and underestimated perimeter slopes. Recompute
+  old results before comparing runs: slopes also enter runoff, erosion and habitat models.
+- Add hypsometric relief with scale-dependent contour intervals, multidirectional
+  hillshade, and a revised slope palette. Exported data keep their original units.
+
 ## [0.7.2]
 
 - **Rivers:** Round bends within the terrain clearance limit. Sources, junctions and

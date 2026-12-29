@@ -139,6 +139,7 @@ pub fn app(state: AppState) -> Router {
         .route("/v1/capabilities", get(capabilities))
         .route("/v1/validate", post(validate))
         .route("/v1/simulate", post(simulate))
+        .route("/v1/terrain", post(terrain))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
@@ -167,31 +168,55 @@ async fn validate(Json(input): Json<ScenarioInput>) -> Result<Json<ValidationRes
     }))
 }
 
+async fn terrain(
+    State(state): State<AppState>,
+    Json(input): Json<geolab_core::terrain::TerrainInput>,
+) -> Result<Json<geolab_core::terrain::TerrainReport>, ApiError> {
+    let size = input
+        .width
+        .saturating_mul(input.height)
+        .max(input.elevation_m.len());
+    if size > MAX_API_CELLS {
+        return Err(ApiError::TooLarge(size));
+    }
+    run(&state, move || geolab_core::terrain::analyze(&input))
+        .await
+        .map(Json)
+}
+
 async fn simulate(
     State(state): State<AppState>,
     Json(input): Json<ScenarioInput>,
 ) -> Result<Json<SimulationEnvelope>, ApiError> {
     enforce_api_grid_limit(&input)?;
     geolab_core::validate_scenario(&input).map_err(ApiError::Invalid)?;
+    let request_number = state.request_counter.fetch_add(1, Ordering::Relaxed) + 1;
+    let report = run(&state, move || geolab_core::simulate(&input)).await?;
+    Ok(Json(SimulationEnvelope {
+        request_id: format!("rust-{request_number:08}"),
+        report,
+    }))
+}
+
+async fn run<T: Send + 'static>(
+    state: &AppState,
+    job: impl FnOnce() -> Result<T, ModelError> + Send + 'static,
+) -> Result<T, ApiError> {
     let permit = state
         .semaphore
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::Busy)?;
-    let request_number = state.request_counter.fetch_add(1, Ordering::Relaxed) + 1;
     let task = tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        geolab_core::simulate(&input)
+        job()
     });
     let report = tokio::time::timeout(SIMULATION_TIMEOUT, task)
         .await
         .map_err(|_| ApiError::Timeout)?
         .map_err(|error| ApiError::Worker(error.to_string()))?
         .map_err(ApiError::Invalid)?;
-    Ok(Json(SimulationEnvelope {
-        request_id: format!("rust-{request_number:08}"),
-        report,
-    }))
+    Ok(report)
 }
 
 fn enforce_api_grid_limit(input: &ScenarioInput) -> Result<(), ApiError> {
@@ -209,6 +234,29 @@ mod tests {
     use axum::http::Request;
     use http_body_util::BodyExt;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn terrain_is_independent_of_climate() {
+        for (width, status) in [(2, 200), (3, 422), (200000, 413)] {
+            let body = serde_json::json!({"width":width,"height":2,"spacingXM":10,"spacingYM":20,"elevationM":[0,10,0,10]});
+            let response = app(AppState::new(1))
+                .oneshot(
+                    Request::post("/v1/terrain")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), status);
+            if status == 200 {
+                let bytes = response.into_body().collect().await.unwrap().to_bytes();
+                let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(v["aspectDeg"][0], 270.);
+                assert_eq!(v["slopeDeg"][3], 45.);
+            }
+        }
+    }
 
     #[tokio::test]
     async fn health_reports_rust_engine() {

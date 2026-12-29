@@ -4,7 +4,12 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-2f855a.svg)](LICENSE)
 [![Version](https://img.shields.io/github/v/tag/laiyukai910-star/geolab-128?label=release)](https://github.com/laiyukai910-star/geolab-128/releases)
 
-[Download GeoLab 128 for Windows x64](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.7.2/GeoLab-128-Local-0.7.2.exe) · [Release notes](https://github.com/laiyukai910-star/geolab-128/releases/tag/v0.7.2)
+[Windows desktop](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.8.0/GeoLab-128-Local-0.8.0.exe) · [Standalone engine](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.8.0/GeoLab-Engine-0.8.0.exe) · [Terrain API](engine/README.md#terrain-api) · [Release notes](https://github.com/laiyukai910-star/geolab-128/releases/tag/v0.8.0)
+
+Use the Rust engine directly to derive slope, downhill aspect and hillshade from a metric
+elevation grid. The desktop application uses the same terrain kernel for its maps. Select
+**Hypsometric relief** for elevation bands and contours or **Multidirectional hillshade**
+to inspect ridges and valleys without elevation colours.
 
 Run the portable EXE directly. It includes the desktop runtime, the native Rust service,
 the WebAssembly kernel and local models. No separate Node.js or Rust installation is needed.

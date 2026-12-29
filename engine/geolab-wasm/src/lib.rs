@@ -116,7 +116,7 @@ pub extern "C" fn geolab_simulate_json(pointer: u32, length: u32) -> u64 {
 #[unsafe(no_mangle)]
 pub extern "C" fn geolab_alloc_words(length: u32) -> u32 {
     use geolab_core::water_connectivity::MAX_WATER_CELLS;
-    if length == 0 || length as usize > MAX_WATER_CELLS * 3 {
+    if length == 0 || length as usize > MAX_WATER_CELLS * 4 {
         return 0;
     }
     let words = vec![0_u32; length as usize].into_boxed_slice();
@@ -180,7 +180,7 @@ pub unsafe extern "C" fn geolab_water_context_f32(
 
 #[cfg(target_arch = "wasm32")]
 /// # Safety
-/// The caller owns a live allocation of exactly three consecutive n*n word bands.
+/// The caller owns three n*n word bands plus an optional fourth for hillshade.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn geolab_gradients_f32(
     pointer: u32,
@@ -188,15 +188,23 @@ pub unsafe extern "C" fn geolab_gradients_f32(
     n: u32,
     step_m: f64,
 ) -> u32 {
-    if pointer == 0 || !(2..=4096).contains(&n) || words != 3 * n * n {
+    if pointer == 0 || !(2..=4096).contains(&n) || (words != 3 * n * n && words != 4 * n * n) {
         return 0;
     }
     // SAFETY: geolab_alloc_words guarantees f32 alignment and exclusive ownership.
     let grid = unsafe { std::slice::from_raw_parts_mut(pointer as *mut f32, words as usize) };
     let count = (n * n) as usize;
     let (height, out) = grid.split_at_mut(count);
-    let (slope, aspect) = out.split_at_mut(count);
-    geolab_core::terrain_gradient::gradients(height, n as usize, step_m, slope, aspect) as u32
+    let (slope, rest) = out.split_at_mut(count);
+    let (aspect, shade) = rest.split_at_mut(count);
+    geolab_core::terrain_gradient::gradients(
+        height,
+        n as usize,
+        step_m,
+        slope,
+        aspect,
+        (!shade.is_empty()).then_some(shade),
+    ) as u32
 }
 
 #[cfg(test)]

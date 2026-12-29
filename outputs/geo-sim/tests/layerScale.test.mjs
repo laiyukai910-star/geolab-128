@@ -6,6 +6,18 @@ import { layerAsciiGrid } from "../src/layerScale.js";
 const land={seaLevel:0};
 const grid=(n=3)=>({n,cellSizeKm:1,height:new Float64Array(n*n).fill(1)});
 
+test("relief uses real metres for contours and exported values",()=>{
+  const m=grid();
+  m.height=Float32Array.from({length:9},(_,i)=>100+125*i);
+  m.hillshade=new Float32Array(9).fill(.7);
+  const display=createLayerDisplay(m,land,"shadedRelief",{shadedRelief:"full"});
+  assert.equal(display.legend.contourM,50);
+  const before=display.color(4);
+  m.hillshade[4]=.4;
+  assert.notDeepEqual(display.color(4),before);
+  assert.equal(display.value(4),600);
+});
+
 test("all continuous catalogue fields supply a scale; category and compass keys stay discrete",()=>{
   const p={...createDefaultParams(),resolution:96,mapSizeKm:32};
   const m=buildModel(p);

@@ -3875,6 +3875,8 @@ function updateTerrainTileMesh(tile, model, params, viewMode, options = {}) {
   const natural = viewMode === "landscape";
   const linearColor = new THREE.Color();
   updateTerrainSurfaceMaterial(tile.mesh.material, params, viewMode, undefined, model.terminalBasin?.elevationM);
+  tile.mesh.material.userData.terrainSurface.uniforms.geoContourM.value =
+    viewMode==="shadedRelief" ? options.display?.legend?.contourM || 0 : 0;
   // Colour-only layer changes leave the heavier natural morphology buffers unchanged.
   // Keep a bounded colour snapshot only when actually leaving the natural layer.
   if(updateHeights)tile.naturalColors=null;

@@ -12,6 +12,43 @@ The Rust workspace is GeoLab 128's independent computation and verification path
 
 The complete scenario solver accepts up to 1,048,576 cells for embedded callers. API requests are limited to 262,144 cells so one desktop audit cannot monopolize the host. The separate water-connectivity kernel accepts axes from 1 to 4096; this does not raise the complete solver's limits.
 
+## Terrain API
+
+Use the [standalone Windows service](https://github.com/laiyukai910-star/geolab-128/releases/download/v0.8.0/GeoLab-Engine-0.8.0.exe)
+or build the server from this workspace. No renderer, climate configuration or scenario file is required.
+
+```powershell
+.\GeoLab-Engine-0.8.0.exe --port 48129
+```
+
+In a second terminal:
+
+```powershell
+$dem = @{width=3; height=2; spacingXM=10; spacingYM=20; elevationM=@(0,10,20,0,10,20)}
+Invoke-RestMethod http://127.0.0.1:48129/v1/terrain -Method Post -ContentType application/json -Body ($dem | ConvertTo-Json)
+```
+
+This plane rises to the east. All six slopes are 45 degrees; downhill is west (270 degrees).
+For in-process Rust use `geolab_core::terrain::analyze(&TerrainInput)`. The service binds
+to loopback. Without a port argument it prints the assigned URL on startup.
+
+| Contract | Meaning |
+| --- | --- |
+| Input | North-up, regular projected grid. Metres on each axis, positive spacings; no rotation, longitude/latitude or automatic reprojection. At least two points per axis and at most 262,144 points via HTTP. |
+| Order | Row-major from the northwest. Columns increase east, rows south. All returned arrays have the input shape. |
+| `slopeDeg`, `aspectDeg` | Horn 3 by 3 gradient. Downhill azimuth clockwise from north. Flat cells have zero slope and null aspect. Dense WASM arrays use zero aspect on flats; use slope to mask them. |
+| `hillshade` | Unitless 0 to 1. Weighted positive normal-light dot products at 315, 270 and 0 degrees with weights 0.5, 0.25 and 0.25, altitude 45 degrees. Local illumination, not insolation or terrain-cast shadows. |
+| Boundaries | Replicate the outer sample across the smoothing axis and divide by actual sample distance along the derivative axis. A null anywhere in the stencil masks all three outputs. |
+| Provenance | `method`, dimensions, spacings, `validNodes` and `flatNodes`. Input spacings in [1e-6, 1e8] m and finite elevations within +/-1e7 m. |
+
+The display stretches colours, not stored values. Hypsometric relief exports elevation in metres;
+the hillshade layer exports normalized illumination. Contours follow the displayed triangle surface.
+Run `python engine/verify_terrain.py` against the service with NumPy and SciPy installed for a
+14,647-node numerical comparison, including all edges. This checks the algorithm, not field accuracy.
+See [GDAL aspect conventions](https://gdal.org/en/stable/programs/gdal_raster_aspect.html)
+and [hillshade methods](https://gdal.org/en/stable/programs/gdal_raster_hillshade.html);
+the blend and boundary treatment here are specific to GeoLab.
+
 ## Grid Contract
 
 `pointSpacingM` controls distances and terrain derivatives. `cellSupportAreaM2` controls represented area, depth-to-volume conversion, habitat area, and sediment mass. These values are deliberately independent.

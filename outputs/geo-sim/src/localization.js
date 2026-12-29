@@ -311,6 +311,8 @@ const EXACT = Object.freeze({
   "地震/滑坡": "Earthquake / landslide",
   "复合灾害": "Compound hazards",
   "高程": "Elevation",
+  "分层晕渲": "Hypsometric relief",
+  "多向地形阴影": "Multidirectional hillshade",
   "气候": "Climate",
   "降水": "Precipitation",
   "温度": "Temperature",

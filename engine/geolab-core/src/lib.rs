@@ -9,6 +9,7 @@ mod ecology;
 mod routing;
 mod sediment;
 mod subsurface;
+pub mod terrain;
 pub mod terrain_gradient;
 pub mod water_connectivity;
 
@@ -65,6 +66,7 @@ pub const OUTPUT_LAYER_CAPABILITIES: &[&str] = &[
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineCapabilities {
+    pub terrain_method: &'static str,
     pub api_version: &'static str,
     pub engine: &'static str,
     pub max_api_cells: usize,
@@ -76,6 +78,7 @@ pub struct EngineCapabilities {
 
 pub fn engine_capabilities(max_api_cells: usize) -> EngineCapabilities {
     EngineCapabilities {
+        terrain_method: terrain::METHOD,
         api_version: API_VERSION,
         engine: ENGINE_NAME,
         max_api_cells,
@@ -1261,28 +1264,18 @@ fn priority_flood(elevation: &[f64], width: usize, height: usize) -> (Vec<f64>, 
 }
 
 fn horn_slopes(elevation: &[f64], width: usize, height: usize, cell_size_m: f64) -> Vec<f64> {
-    let mut slopes = vec![0.0; elevation.len()];
-    for y in 0..height {
-        for x in 0..width {
-            let sample = |dx: isize, dy: isize| {
-                let sx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
-                let sy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
-                elevation[sy * width + sx]
-            };
-            let dz_dx = (sample(1, -1) + 2.0 * sample(1, 0) + sample(1, 1)
-                - sample(-1, -1)
-                - 2.0 * sample(-1, 0)
-                - sample(-1, 1))
-                / (8.0 * cell_size_m);
-            let dz_dy = (sample(-1, 1) + 2.0 * sample(0, 1) + sample(1, 1)
-                - sample(-1, -1)
-                - 2.0 * sample(0, -1)
-                - sample(1, -1))
-                / (8.0 * cell_size_m);
-            slopes[y * width + x] = dz_dx.hypot(dz_dy).atan().to_degrees();
-        }
-    }
-    slopes
+    let grid = terrain::Grid {
+        width,
+        height,
+        dx: cell_size_m,
+        dy: cell_size_m,
+    };
+    (0..elevation.len())
+        .map(|i| {
+            let (gx, gy) = grid.gradient(i, |j| elevation[j]);
+            gx.hypot(gy).atan().to_degrees()
+        })
+        .collect()
 }
 
 fn reference_evapotranspiration(

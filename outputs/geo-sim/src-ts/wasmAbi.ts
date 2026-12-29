@@ -38,7 +38,7 @@ interface RustWireEnvelope {
 }
 
 export interface RustWasmKernel {
-  gradients(height: Float32Array, n: number, stepM: number): {slope:Float32Array; aspect:Float32Array} | null;
+  gradients(height: Float32Array, n: number, stepM: number): {slope:Float32Array; aspect:Float32Array; hillshade:Float32Array} | null;
   capabilities(): RustCapabilities;
   simulate(scenario: unknown): RustSimulationEnvelope;
   waterContext(input: WaterConnectivityInput): Uint8Array;
@@ -94,14 +94,14 @@ export async function createRustWasmKernel(moduleBytes: BufferSource): Promise<R
       const wasm = exports as WaterWasmExports;
       if (typeof wasm.geolab_gradients_f32 !== "function" || !(height instanceof Float32Array)
           || !Number.isInteger(n) || n<2 || n>4096 || n*n!==height.length) return null;
-      const cells=n*n, words=3*cells;
+      const cells=n*n, words=4*cells;
       const ptr=wasm.geolab_alloc_words(words);
       if (!ptr) return null;
       try {
         new Float32Array(wasm.memory.buffer,ptr,cells).set(height);
         if (!wasm.geolab_gradients_f32(ptr,words,n,stepM)) return null;
-        const result=new Float32Array(wasm.memory.buffer,ptr+4*cells,2*cells);
-        return {slope:result.slice(0,cells),aspect:result.slice(cells)};
+        const result=new Float32Array(wasm.memory.buffer,ptr+4*cells,3*cells);
+        return {slope:result.slice(0,cells),aspect:result.slice(cells,2*cells),hillshade:result.slice(2*cells)};
       } finally {
         wasm.geolab_dealloc_words(ptr,words);
       }

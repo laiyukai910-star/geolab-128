@@ -43,7 +43,7 @@ assert.equal(kernel.gradients(dem,64,25),null);
 assert.equal(kernel.gradients(dem,65,0),null);
 // Reusing the WASM allocation must not overwrite the previous output bands.
 kernel.gradients(new Float32Array(dem.length),65,25);
-for(const band of ["slope","aspect"]) {
+for(const band of ["slope","aspect","hillshade"]) {
   assert.ok(result[band].every((v,i)=>Math.abs(v-reference[band][i])<0.00004),band);
 }
 const capabilities = kernel.capabilities();

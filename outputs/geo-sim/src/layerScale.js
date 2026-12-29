@@ -2,6 +2,7 @@ import { parameterLayer } from "./parameterLayers.js";
 import { nodeAreaFactor } from "./continuousGrid.js";
 
 const fields = {
+  shadedRelief:"height", hillshade:"hillshade",
   elevation: "height", precipitation: "precipitation", temperature: "temperature", flow: "flowAccumulation",
   velocity: "hydraulics.flowVelocity", shear: "hydraulics.shearStressPa", sediment: "hydraulics.sedimentTransportIndex",
   erosion: "hydraulics.erosionRisk", deposition: "hydraulics.depositionRisk", streamPower: "hydraulics.streamPowerWm2",
@@ -20,6 +21,9 @@ const fields = {
   rootCohesion: "surface.rootCohesion", windShelter: "wind.shelter", rainShadow: "rainShadow"
 };
 const palettes = {
+  shadedRelief: [[24,88,86],[62,130,97],[136,169,108],[203,199,134],[220,171,110],[180,116,83],[135,89,80],[174,157,150],[239,223,169]],
+  hillshade: [[17,26,39],[55,71,83],[102,119,124],[165,176,173],[201,199,163],[252,231,164]],
+  slope: [[26,58,83],[30,114,129],[86,168,141],[203,207,123],[247,173,80],[205,85,48],[114,38,56]],
   water: [[32,34,84],[42,76,164],[18,136,177],[32,187,164],[143,219,144],[253,222,83]],
   risk: [[42,28,78],[101,44,134],[174,45,115],[225,78,70],[249,146,50],[252,223,112]],
   plants: [[69,37,61],[113,70,65],[160,116,68],[173,172,68],[66,177,94],[11,100,88]],
@@ -34,7 +38,17 @@ const lut = colors => Array.from({length: 512}, (_, i) => {
   return colors[j].map((v,k) => Math.round(v + (colors[j+1][k] - v) * (p-j)));
 });
 const tables = Object.fromEntries(Object.entries(palettes).map(([k,v]) => [k,lut(v)]));
+export const reliefPalettes = {hillshade:palettes.hillshade,shadedRelief:palettes.shadedRelief};
+export function shadeElevation(base,light) {
+  if(!Number.isFinite(light))return missing;
+  // Contrast is centred on the illumination of a horizontal surface.
+  const contrast=Math.tanh((light-Math.SQRT1_2)*11);
+  const gain=1+.38*contrast;
+  return [Math.min(255,Math.round(base[0]*gain)),Math.min(255,Math.round(base[1]*gain)),
+    Math.min(255,Math.round(base[2]*gain-contrast*9))];
+}
 function palette(mode) {
+  if (["shadedRelief","hillshade","slope"].includes(mode)) return mode;
   if (/temperature|risk|hazard|damage|stress|drought|wildfire|landslide|erosion|impervious|deficit|shear|geostress|^flood$/i.test(mode)) return "risk";
   if (/veg|biomass|canopy|lai|root|moisture|interception|resilience|wildlife|connectivity/i.test(mode)) return "plants";
   if (/elevation|slope|roughness|terrain|bedrock|wind|factorOfSafety|^subsurface$/i.test(mode)) return "earth";
@@ -99,7 +113,7 @@ export function buildLayerDisplay(model, params, mode, legend, options = {}, acc
   const full = domain === "full";
   const constant = count > 0 && min === max;
   let log = locked ? domain.scale === "log" : (legend.scale === "log" || (!fixed && logarithmic.has(mode))) && min >= 0 && max > 0;
-  const separateZero = locked ? domain.separateZero : min===0 && max>0 && (log || (!fixed && zeros/count >= .1));
+  const separateZero = locked ? domain.separateZero : mode!=="hillshade" && mode!=="slope" && min===0 && max>0 && (log || (!fixed && zeros/count >= .1));
   let first = 0;
   if (separateZero) while (first < sorted.length && sorted[first]===0) first++;
   let lo = q(.02,first), hi = q(.98,first);
@@ -126,7 +140,9 @@ export function buildLayerDisplay(model, params, mode, legend, options = {}, acc
     const v = read(i);
     if (!Number.isFinite(v) || !Number.isFinite(height[i])) return missing;
     if (separateZero && v===0) return dry;
-    return table[Math.round(511*position(v))];
+    const base=table[Math.round(511*position(v))];
+    if (mode!=="shadedRelief") return base;
+    return shadeElevation(base,model.hillshade?.[i]);
   };
   const histogram = Array(32).fill(0);
   for (const v of sorted) if (!separateZero || v!==0) histogram[Math.round(position(v)*31)]++;
@@ -136,6 +152,10 @@ export function buildLayerDisplay(model, params, mode, legend, options = {}, acc
     max: count ? hi : null, scale, colors, centered, separateZero, histogram, stats, constant,
     method: locked?"locked":fixed?"fixed":full?"full":"auto", fixedAvailable:Number.isFinite(legend.min),
     masks:{sea,missing,dry}, constantColor:count ? table[Math.round(position(min)*511)] : missing };
+  if (mode==="shadedRelief" && count && hi>lo && !constant) {
+    const target=(hi-lo)/24, decade=10**Math.floor(Math.log10(target));
+    key.contourM=Math.max(.01,Number((decade*[1,2,5,10].find(k=>k*decade>=target)).toPrecision(6)));
+  }
   function exceedance(threshold) {
     if (!Number.isFinite(threshold) || !count) return null;
     let nodes = 0, area = 0;

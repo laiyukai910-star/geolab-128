@@ -131,6 +131,8 @@ function renderLegend(root, legend) {
       const label = [scaleName(legend.method), legend.scale === "log" ? local("对数","Log") : local("线性","Linear")];
       if (legend.stats.min < legend.min || legend.stats.max > legend.max) label.push(local("端点截色","Clipped"));
       root.append(element("div","analysis-legend-scale",label.join(" · ")));
+      if(legend.contourM)root.append(element("div","analysis-legend-scale",
+        local("等高距","Contour interval")+" "+legend.contourM+" m · "+local("计曲线","Index")+" "+Number((5*legend.contourM).toPrecision(6))+" m"));
     } else if (legend.scale === "log") root.append(element("div", "analysis-legend-scale", local("对数刻度","Logarithmic scale")));
   }
   // Any key may carry a sentence as well as a scale: which end means "more", or why the

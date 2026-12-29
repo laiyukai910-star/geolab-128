@@ -9,6 +9,7 @@ varying vec4 vGeoSurface;
 varying vec4 vGeoStructure;
 varying vec4 vGeoFacies;
 uniform float geoSurfaceEnabled;
+uniform float geoContourM;
 uniform float geoSeaLevel;
 uniform float geoKd;
 uniform sampler2D geoImage;
@@ -431,6 +432,7 @@ export function createTerrainSurfaceMaterial() {
   const material = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0.02 });
   const uniforms = {
     geoSurfaceEnabled: { value: 0 },
+    geoContourM: { value: 0 },
     geoSeaLevel: { value: 0 },
     geoKd: { value: .1 },
     geoImage: { value: null },
@@ -477,6 +479,16 @@ export function createTerrainSurfaceMaterial() {
       .replace("#include <common>", `#include <common>\n${VARYINGS}\n${SLOPE_FUNCTIONS}\n${SURFACE_FUNCTIONS}\n${MATERIAL_FILTERING_GLSL}`)
       // Analytical swatches are calibrated sRGB, independent of sun, fog and filmic exposure.
       .replace("#include <color_fragment>", `#include <color_fragment>
+        if (geoSurfaceEnabled < 0.5 && geoContourM > 0.0) {
+            float level = vGeoPositionM.y / geoContourM;
+            float pixel = max(fwidth(level), 0.00001);
+            float major = abs(fract(level * 0.2 + 0.5) - 0.5) * 5.0;
+            float minor = abs(fract(level + 0.5) - 0.5);
+            float ink = max(0.23 * (1.0 - smoothstep(0.05, 0.82, minor / pixel)) * (1.0 - smoothstep(0.12,0.42,pixel)),
+                            0.48 * (1.0 - smoothstep(0.20, 1.15, major / pixel)) * (1.0 - smoothstep(0.65,1.6,pixel)));
+            if (vGeoPositionM.y > geoSeaLevel && pixel > 0.00002)
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.028,0.041,0.042), ink);
+        }
         if (geoSurfaceEnabled < 0.5) {
           gl_FragColor = diffuseColor;
           #include <colorspace_fragment>

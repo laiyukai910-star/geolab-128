@@ -1,5 +1,5 @@
 import { parameterLayerColor, parameterLayerLegend, PARAMETER_LAYERS } from "./parameterLayers.js";
-import { buildLayerDisplay } from "./layerScale.js";
+import { buildLayerDisplay, reliefPalettes, shadeElevation } from "./layerScale.js";
 import { FloodFrontier, drainageOrder } from "./flowGrid.js";
 import { dailyInputFromLayers, evaluateDailyFlow } from "./dailyHydrology.js";
 import { LEGACY_LAYER_KEYS } from "./layerKeys.js";
@@ -2545,6 +2545,12 @@ export const LAYER_LEGENDS = Object.freeze({
   flow: { ...LEGACY_LAYER_KEYS.flow, unitZh: "km²" },
   subsurface: { ...LEGACY_LAYER_KEYS.subsurface, unitZh: "m" },
   aspect: { titleZh: "坡向", unitZh: "°", kind: "wheel", colors: [] },
+  shadedRelief: { titleZh:"分层晕渲",unitZh:"m",kind:"ramp",min:0,max:10000,
+    colors:reliefPalettes.shadedRelief,
+    note:"色相表示高程，明暗表示地形起伏",noteEn:"Hue: elevation. Shading: relief." },
+  hillshade: { titleZh:"多向地形阴影",unitZh:"",kind:"ramp",min:0,max:1,
+    colors:reliefPalettes.hillshade,
+    note:"西北主光，西、北补光；高度角 45°",noteEn:"NW key, W and N fill, 45° altitude" },
   discharge: {
     titleZh: "河道流量", unitZh: "m³/s", kind: "ramp", min: 1000 / SECONDS_PER_YEAR, max: 100000000 / SECONDS_PER_YEAR, scale: "log",
     colors: [[62, 74, 92], [88, 168, 196], [232, 246, 250]]
@@ -2631,6 +2637,11 @@ export function colorForValue(model, params, mode, i) {
 
   if (mode === "climate") {
     return CLIMATES[model.climate[i]].color;
+  }
+  if (mode === "shadedRelief" || mode === "hillshade") {
+    const key=LAYER_LEGENDS[mode];
+    return mode==="hillshade" ? ramp(model.hillshade[i],0,1,key.colors)
+      : shadeElevation(ramp(model.height[i],model.stats.minElevation??0,model.stats.maxElevation??10000,key.colors),model.hillshade[i]);
   }
   if (mode === "precipitation") {
     return ramp(model.precipitation[i], 120, 2800, [
@@ -7284,7 +7295,7 @@ function localRefinementRow(field, height, n, i, refinedCellSizeM) {
   const dzdx = (height[y * n + xp] - height[y * n + xm]) / Math.max(refinedCellSizeM, (xp - xm) * refinedCellSizeM);
   const dzdy = (height[yp * n + x] - height[ym * n + x]) / Math.max(refinedCellSizeM, (yp - ym) * refinedCellSizeM);
   const localSlope = (Math.atan(Math.hypot(dzdx, dzdy)) * 180) / Math.PI;
-  const localAspect = normalizeDegrees((Math.atan2(dzdx, -dzdy) * 180) / Math.PI);
+  const localAspect = localSlope ? normalizeDegrees((Math.atan2(-dzdx, dzdy) * 180) / Math.PI) : 0;
   return {
     ...field,
     elevation_m: height[i],
@@ -8712,25 +8723,33 @@ let terrainGradientKernel = null;
 export function setTerrainGradientKernel(kernel) { terrainGradientKernel = kernel; }
 
 export function terrainGradients(height, n, cellSizeKm) {
+  if (!Number.isInteger(n) || n<2 || n*n!==height.length || !Number.isFinite(cellSizeKm) || cellSizeKm<=0)
+    throw new RangeError("Invalid terrain grid or spacing");
   const native = terrainGradientKernel?.(height,n,cellSizeKm*1000);
   if (native) return {...native,gradientEngine:"rust-wasm"};
   const slope = new Float32Array(height.length);
   const aspect = new Float32Array(height.length);
+  const hillshade = new Float32Array(height.length);
   const cellM = cellSizeKm * 1000;
+  const k = Math.SQRT1_2;
+  // Dense fallback mirrors geolab_core::terrain, including one-sided edges.
   for (let y = 0; y < n; y += 1) {
+    const north=Math.max(0,y-1)*n, row=y*n, south=Math.min(n-1,y+1)*n;
     for (let x = 0; x < n; x += 1) {
       const xm = Math.max(0, x - 1);
       const xp = Math.min(n - 1, x + 1);
-      const ym = Math.max(0, y - 1);
-      const yp = Math.min(n - 1, y + 1);
-      const dzdx = (height[y * n + xp] - height[y * n + xm]) / Math.max(cellM, (xp - xm) * cellM);
-      const dzdy = (height[yp * n + x] - height[ym * n + x]) / Math.max(cellM, (yp - ym) * cellM);
-      slope[y * n + x] = (Math.atan(Math.hypot(dzdx, dzdy)) * 180) / Math.PI;
-      const degrees = ((Math.atan2(dzdx, dzdy) * 180) / Math.PI + 360) % 360;
-      aspect[y * n + x] = degrees;
+      if (!Number.isFinite(height[row+x])) throw new RangeError("Dense terrain requires finite elevations");
+      const gx=((height[north+xp]-height[north+xm])+2*(height[row+xp]-height[row+xm])+
+        (height[south+xp]-height[south+xm]))/(4*(xp-xm)*cellM);
+      const gy=((height[south+xm]-height[north+xm])+2*(height[south+x]-height[north+x])+
+        (height[south+xp]-height[north+xp]))/(4*((south-north)/n)*cellM);
+      const mag2=gx*gx+gy*gy;
+      slope[row+x]=Math.atan(Math.sqrt(mag2))*180/Math.PI;
+      aspect[row+x]=mag2 ? Math.fround((Math.atan2(-gx,gy)*180/Math.PI+360)%360)%360 : 0;
+      hillshade[row+x]=(2*Math.max(0,1+(gx+gy)*k)+Math.max(0,1+gx)+Math.max(0,1+gy))*(.25*k)/Math.sqrt(1+mag2);
     }
   }
-  return {slope,aspect,gradientEngine:"js"};
+  return {slope,aspect,hillshade,gradientEngine:"js"};
 }
 
 function computeTerrainDiagnostics(height, n, cellSizeKm) {
